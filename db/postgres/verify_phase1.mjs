@@ -12,19 +12,6 @@ const pool = new Pool({
     query_timeout: 15000 
 });
 
-import { createRequire } from 'node:module';
-const require = createRequire(new URL('../../apps/api/package.json', import.meta.url));
-const { Pool } = require('pg');
-import crypto from 'crypto';
-import assert from 'assert';
-
-const dbUrl = process.env.DATABASE_URL;
-if (!dbUrl) { process.exit(1); }
-const pool = new Pool({ 
-    connectionString: dbUrl,
-    connectionTimeoutMillis: 10000,
-    query_timeout: 15000 
-});
 
 
 
