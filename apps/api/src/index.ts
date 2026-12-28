@@ -1,12 +1,12 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import helmet from 'helmet';
-import { spawn } from 'child_process';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { log } from './logger.js';
 import { closePgPool, pingPg } from './db/pg.js';
 import { closeMongoClient, isMongoConfigured, pingMongo } from './db/mongo.js';
 import { startOutboxScheduler, stopOutboxScheduler } from './services/outboxDispatcher.js';
+import { pingWorker } from './services/pyWorker.js';
 import authRouter from './routes/auth.js';
 import periodsRouter from './routes/periods.js';
 import accountsRouter from './routes/accounts.js';
@@ -14,6 +14,8 @@ import journalsRouter from './routes/journals.js';
 import trialBalanceRouter from './routes/trialBalance.js';
 import auditRouter from './routes/audit.js';
 import outboxRouter from './routes/outbox.js';
+import intakeRouter from './routes/intake.js';
+import forensicsRouter from './routes/forensics.js';
 
 type DepStatus = { ok: boolean; reason?: string };
 
@@ -40,6 +42,9 @@ app.use(helmet({
   contentSecurityPolicy: { useDefaults: false, directives: cspDirectives }
 }));
 
+// Mount intake before global 100kb parser so authenticated uploads can use 2mb JSON limit.
+app.use('/api/intake', intakeRouter);
+
 app.use(express.json({ limit: '100kb' }));
 app.use('/api/auth', authRouter);
 app.use('/api/periods', periodsRouter);
@@ -48,6 +53,7 @@ app.use('/api/journals', journalsRouter);
 app.use('/api/trial-balance', trialBalanceRouter);
 app.use('/api/audit', auditRouter);
 app.use('/api/outbox', outboxRouter);
+app.use('/api/forensics', forensicsRouter);
 
 app.get('/healthz', (req, res) => {
   res.json({ ok: true, uptime_s: process.uptime(), mem_rss_mb: process.memoryUsage().rss / 1024 / 1024 });
@@ -72,57 +78,9 @@ app.get('/readyz', async (req, res) => {
   const checkWorker = async (): Promise<DepStatus> => {
     if (readyzCache && Date.now() - readyzCache.time < 5000) return readyzCache.ok;
     if (readyzInFlight) return readyzInFlight;
-
-    readyzInFlight = (async () => {
-      try {
-        const binConfig = process.env.PYTHON_BIN ? [process.env.PYTHON_BIN] : (process.platform === 'win32' ? ['python', 'python3'] : ['python3', 'python']);
-
-        const spawnWorker = (bin: string): Promise<DepStatus> => {
-          return new Promise((resolve) => {
-            let settled = false;
-            const timer = setTimeout(() => {
-              if (settled) return;
-              settled = true;
-              worker.kill();
-              resolve({ ok: false, reason: 'timeout' });
-            }, 6000);
-
-            const worker = spawn(bin, ['-m', 'ironledger_worker', '--mode', 'ping'], {
-              stdio: ['ignore', 'pipe', 'pipe'],
-              env: { ...process.env, PYTHONPATH: [process.env.PYTHONPATH, path.resolve(__dirname, '../../../services/py-worker')].filter(Boolean).join(path.delimiter) }
-            });
-
-            let out = '';
-            worker.stdout.on('data', d => out += d);
-            worker.on('error', (err: NodeJS.ErrnoException) => {
-              if (settled) return;
-              settled = true;
-              clearTimeout(timer);
-              resolve({ ok: false, reason: err.code === 'ENOENT' ? 'spawn_error_enoent' : 'spawn_error' });
-            });
-            worker.on('close', code => {
-              if (settled) return;
-              settled = true;
-              clearTimeout(timer);
-              if (code !== 0) return resolve({ ok: false, reason: 'bad_exit' });
-              try {
-                const parsed = JSON.parse(out);
-                if (parsed.ok === true) resolve({ ok: true });
-                else resolve({ ok: false, reason: 'invalid_payload' });
-              } catch { resolve({ ok: false, reason: 'bad_json' }); }
-            });
-          });
-        };
-
-        for (const bin of binConfig) {
-          const status = await spawnWorker(bin);
-          if (status.reason !== 'spawn_error_enoent') return status;
-        }
-        return { ok: false, reason: 'spawn_error' };
-      } catch { return { ok: false, reason: 'spawn_error' }; }
-      finally { readyzInFlight = null; }
-    })();
-
+    readyzInFlight = pingWorker().finally(() => {
+      readyzInFlight = null;
+    });
     const ok = await readyzInFlight;
     readyzCache = { time: Date.now(), ok };
     return ok;
