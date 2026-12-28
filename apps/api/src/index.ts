@@ -1,11 +1,12 @@
 import express from 'express';
 import helmet from 'helmet';
-import { Pool } from 'pg';
 import { MongoClient } from 'mongodb';
 import { spawn } from 'child_process';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { log } from './logger.js';
+import { closePgPool, pingPg } from './db/pg.js';
+import authRouter from './routes/auth.js';
 
 type DepStatus = { ok: boolean; reason?: string };
 
@@ -32,8 +33,8 @@ app.use(helmet({
   contentSecurityPolicy: { useDefaults: false, directives: cspDirectives }
 }));
 
-const pgPool = process.env.DATABASE_URL ? new Pool({ connectionString: process.env.DATABASE_URL, connectionTimeoutMillis: 3000, query_timeout: 3000 }) : null;
-pgPool?.on('error', () => log('error', 'pg_pool_idle_error'));
+app.use(express.json({ limit: '100kb' }));
+app.use('/api/auth', authRouter);
 
 const mongoClient = process.env.MONGODB_URI ? new MongoClient(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 3000 }) : null;
 
@@ -46,15 +47,15 @@ let readyzCache: { time: number; ok: DepStatus } | null = null;
 
 app.get('/readyz', async (req, res) => {
   const checks: { postgres: DepStatus; mongo: DepStatus; worker: DepStatus } = { postgres: { ok: false }, mongo: { ok: false }, worker: { ok: false } };
-  
-  if (pgPool) {
-    try { await pgPool.query('SELECT 1'); checks.postgres.ok = true; } 
-    catch (e) { checks.postgres = { ok: false, reason: 'unreachable' }; }
+
+  if (process.env.DATABASE_URL) {
+    try { await pingPg(); checks.postgres.ok = true; }
+    catch { checks.postgres = { ok: false, reason: 'unreachable' }; }
   } else checks.postgres = { ok: false, reason: 'unset' };
 
   if (mongoClient) {
     try { await mongoClient.db(process.env.MONGODB_DB_NAME || "ironledger").command({ ping: 1 }); checks.mongo.ok = true; }
-    catch (e) { checks.mongo = { ok: false, reason: 'unreachable' }; }
+    catch { checks.mongo = { ok: false, reason: 'unreachable' }; }
   } else checks.mongo = { ok: false, reason: 'unset' };
 
   const checkWorker = async (): Promise<DepStatus> => {
@@ -64,7 +65,7 @@ app.get('/readyz', async (req, res) => {
     readyzInFlight = (async () => {
       try {
         const binConfig = process.env.PYTHON_BIN ? [process.env.PYTHON_BIN] : (process.platform === 'win32' ? ['python', 'python3'] : ['python3', 'python']);
-        
+
         const spawnWorker = (bin: string): Promise<DepStatus> => {
           return new Promise((resolve) => {
             let settled = false;
@@ -82,7 +83,7 @@ app.get('/readyz', async (req, res) => {
 
             let out = '';
             worker.stdout.on('data', d => out += d);
-            worker.on('error', (err: any) => {
+            worker.on('error', (err: NodeJS.ErrnoException) => {
               if (settled) return;
               settled = true;
               clearTimeout(timer);
@@ -117,7 +118,7 @@ app.get('/readyz', async (req, res) => {
   };
 
   checks.worker = await checkWorker();
-  
+
   const ok = checks.postgres.ok && checks.mongo.ok && checks.worker.ok;
   res.status(ok ? 200 : 503).json(checks);
 });
@@ -132,21 +133,20 @@ let shuttingDown = false;
 const shutdown = async () => {
   if (shuttingDown) return;
   shuttingDown = true;
-  
+
   log('info', 'Shutting down...');
   const forceTimer = setTimeout(() => process.exit(1), 10000);
   forceTimer.unref();
-  
+
   const closePromise = new Promise<void>((resolve) => server.close(() => resolve()));
   server.closeIdleConnections?.();
   await closePromise;
-  if (pgPool) await pgPool.end();
+  await closePgPool();
   if (mongoClient) await mongoClient.close();
-  
+
   clearTimeout(forceTimer);
   process.exit(0);
 };
 
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);
-
