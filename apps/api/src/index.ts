@@ -1,12 +1,19 @@
-import express from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import helmet from 'helmet';
-import { MongoClient } from 'mongodb';
 import { spawn } from 'child_process';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { log } from './logger.js';
 import { closePgPool, pingPg } from './db/pg.js';
+import { closeMongoClient, isMongoConfigured, pingMongo } from './db/mongo.js';
+import { startOutboxScheduler, stopOutboxScheduler } from './services/outboxDispatcher.js';
 import authRouter from './routes/auth.js';
+import periodsRouter from './routes/periods.js';
+import accountsRouter from './routes/accounts.js';
+import journalsRouter from './routes/journals.js';
+import trialBalanceRouter from './routes/trialBalance.js';
+import auditRouter from './routes/audit.js';
+import outboxRouter from './routes/outbox.js';
 
 type DepStatus = { ok: boolean; reason?: string };
 
@@ -35,8 +42,12 @@ app.use(helmet({
 
 app.use(express.json({ limit: '100kb' }));
 app.use('/api/auth', authRouter);
-
-const mongoClient = process.env.MONGODB_URI ? new MongoClient(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 3000 }) : null;
+app.use('/api/periods', periodsRouter);
+app.use('/api/accounts', accountsRouter);
+app.use('/api/journals', journalsRouter);
+app.use('/api/trial-balance', trialBalanceRouter);
+app.use('/api/audit', auditRouter);
+app.use('/api/outbox', outboxRouter);
 
 app.get('/healthz', (req, res) => {
   res.json({ ok: true, uptime_s: process.uptime(), mem_rss_mb: process.memoryUsage().rss / 1024 / 1024 });
@@ -53,8 +64,8 @@ app.get('/readyz', async (req, res) => {
     catch { checks.postgres = { ok: false, reason: 'unreachable' }; }
   } else checks.postgres = { ok: false, reason: 'unset' };
 
-  if (mongoClient) {
-    try { await mongoClient.db(process.env.MONGODB_DB_NAME || "ironledger").command({ ping: 1 }); checks.mongo.ok = true; }
+  if (isMongoConfigured()) {
+    try { await pingMongo(); checks.mongo.ok = true; }
     catch { checks.mongo = { ok: false, reason: 'unreachable' }; }
   } else checks.mongo = { ok: false, reason: 'unset' };
 
@@ -124,10 +135,30 @@ app.get('/readyz', async (req, res) => {
 });
 
 app.use(express.static(path.join(__dirname, '../../web/dist')));
-app.get('/api/*', (req, res) => res.status(404).json({ error: "not_found" }));
+app.use('/api', (req, res) => res.status(404).json({ error: "not_found" }));
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, '../../web/dist/index.html')));
 
-const server = app.listen(port, '0.0.0.0', () => log('info', `Server running on port ${port}`));
+app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+  void next;
+  if (err && typeof err === 'object' && 'type' in err) {
+    const type = (err as { type?: unknown }).type;
+    if (type === 'entity.parse.failed') {
+      res.status(400).json({ error: 'invalid_json' });
+      return;
+    }
+    if (type === 'entity.too.large') {
+      res.status(413).json({ error: 'payload_too_large' });
+      return;
+    }
+  }
+  log('error', 'unhandled_http_error');
+  res.status(500).json({ error: 'internal_error' });
+});
+
+const server = app.listen(port, '0.0.0.0', () => {
+  log('info', `Server running on port ${port}`);
+  startOutboxScheduler();
+});
 
 let shuttingDown = false;
 const shutdown = async () => {
@@ -141,8 +172,9 @@ const shutdown = async () => {
   const closePromise = new Promise<void>((resolve) => server.close(() => resolve()));
   server.closeIdleConnections?.();
   await closePromise;
+  await stopOutboxScheduler();
   await closePgPool();
-  if (mongoClient) await mongoClient.close();
+  await closeMongoClient();
 
   clearTimeout(forceTimer);
   process.exit(0);
