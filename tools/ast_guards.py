@@ -79,7 +79,7 @@ if __name__ == "__main__":
                 py_scanned += 1
                 try: all_v.extend(check_python_file(full))
                 except Exception as e: all_v.append(f"{full}: SyntaxError or read error: {e}")
-            elif file.endswith((".ts", ".tsx", ".js", "package.json")) and ("apps/api" in full or "apps/web" in full):
+            elif file.endswith((".ts", ".tsx", ".js", ".mjs", "package.json")) and ("apps/api" in full or "apps/web" in full or "db/postgres" in full or "db/mongo" in full):
                 js_scanned += 1
                 try: all_v.extend(check_js_ts_file(full))
                 except Exception as e: all_v.append(f"{full}: Read error: {e}")

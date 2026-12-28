@@ -73,7 +73,7 @@ app.get('/readyz', async (req, res) => {
               settled = true;
               worker.kill();
               resolve({ ok: false, reason: 'timeout' });
-            }, 3000);
+            }, 6000);
 
             const worker = spawn(bin, ['-m', 'ironledger_worker', '--mode', 'ping'], {
               stdio: ['ignore', 'pipe', 'pipe'],
