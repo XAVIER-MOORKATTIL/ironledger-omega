@@ -1,0 +1,35 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Ast Guards
+        run: |
+          python tools/ast_guards.py --self-test
+          python tools/ast_guards.py
+      - name: Python Worker
+        run: |
+          pip install ./services/py-worker
+          python -m ironledger_worker --mode ping
+      - name: API
+        run: |
+          cd apps/api
+          npm install
+          npm run typecheck
+          npm run build
+      - name: Web
+        run: |
+          cd apps/web
+          npm install
+          npm run typecheck
+          npm run build
+      - name: Docker Build
+        run: docker build -t ironledger-omega:ci .
