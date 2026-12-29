@@ -91,7 +91,7 @@ function spawnOnce<T>(bin: string, mode: WorkerMode, inputJson: string | null, t
 
     let killTimer: NodeJS.Timeout | null = null;
     const clearTimers = () => {
-      clearTimers();
+      clearTimeout(timer);
       if (killTimer) {
         clearTimeout(killTimer);
         killTimer = null;
