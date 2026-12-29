@@ -158,38 +158,49 @@ def _resolve_first_sheet(zf: zipfile.ZipFile, members: dict[str, zipfile.ZipInfo
     wb_root = _safe_parse_xml(_read_entry(zf, wb_info), "xl/workbook.xml")
 
     date1904 = False
-    first_rid: str | None = None
+    visible_sheet_rid: str | None = None
     for elem in wb_root.iter():
         tag = _strip_ns(elem.tag)
         if tag == "workbookPr":
             val = elem.attrib.get("date1904", "").strip().lower()
             date1904 = val in ("1", "true")
-        elif tag == "sheet" and first_rid is None:
-            for k, v in elem.attrib.items():
-                if k == "id" or k.endswith("}id"):
-                    first_rid = v
-                    break
+        elif tag == "sheet" and visible_sheet_rid is None:
+            state = elem.attrib.get("state", "").strip().lower()
+            if state in ("", "visible"):
+                rid = elem.attrib.get("{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id")
+                if not rid:
+                    rid = elem.attrib.get("id")
+                if rid:
+                    visible_sheet_rid = rid
+
+    if not visible_sheet_rid:
+        raise WorkerInputError("invalid_xlsx", "No visible worksheet found in workbook")
 
     rels_info = members.get("xl/_rels/workbook.xml.rels")
-    if first_rid and rels_info:
-        rels_root = _safe_parse_xml(_read_entry(zf, rels_info), "xl/_rels/workbook.xml.rels")
-        for rel in rels_root:
-            if _strip_ns(rel.tag) != "Relationship":
-                continue
-            if rel.attrib.get("Id") == first_rid:
-                target = rel.attrib.get("Target", "").strip().replace("\\", "/")
-                if target.startswith("/"):
-                    sheet_path = posixpath.normpath(target.lstrip("/"))
-                else:
-                    sheet_path = posixpath.normpath(posixpath.join("xl", target))
-                if not sheet_path.startswith("xl/") or ".." in sheet_path:
-                    raise WorkerInputError("unsafe_zip_path", f"Disallowed sheet target: {target}")
-                if sheet_path in members:
-                    return sheet_path, date1904
+    if not rels_info:
+        raise WorkerInputError("invalid_xlsx", "Missing xl/_rels/workbook.xml.rels")
 
-    if "xl/worksheets/sheet1.xml" in members:
-        return "xl/worksheets/sheet1.xml", date1904
-    raise WorkerInputError("invalid_xlsx", "Could not locate first worksheet")
+    rels_root = _safe_parse_xml(_read_entry(zf, rels_info), "xl/_rels/workbook.xml.rels")
+    for rel in rels_root:
+        if _strip_ns(rel.tag) != "Relationship":
+            continue
+        if rel.attrib.get("Id") == visible_sheet_rid:
+            if rel.attrib.get("TargetMode", "").lower() == "external":
+                raise WorkerInputError("unsafe_zip_path", f"External sheet target blocked: {rel.attrib.get('Target')}")
+            target = rel.attrib.get("Target", "").strip().replace("\\", "/")
+            if target.startswith("/"):
+                sheet_path = posixpath.normpath(target.lstrip("/"))
+            else:
+                sheet_path = posixpath.normpath(posixpath.join("xl", target))
+            if not sheet_path.startswith("xl/") or ".." in sheet_path:
+                raise WorkerInputError("unsafe_zip_path", f"Disallowed sheet target: {target}")
+            if sheet_path in members:
+                return sheet_path, date1904
+            else:
+                raise WorkerInputError("invalid_xlsx", "Could not locate first visible worksheet")
+
+    raise WorkerInputError("invalid_xlsx", "Could not locate first visible worksheet")
+
 
 
 def _excel_serial_to_iso(raw_val: str, date1904: bool) -> str | None:

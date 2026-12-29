@@ -31,7 +31,19 @@ async function setup() {
         else throw e;
       }
     }
+
+    const rawIntakes = db.collection('raw_intakes');
+    await rawIntakes.createIndex({ expires_at: 1 }, { expireAfterSeconds: 0, name: 'ttl_raw_intakes_expires_at' });
+    await rawIntakes.createIndex({ tenant_id: 1, intake_id: 1 }, { unique: true, name: 'ux_raw_intakes_tenant_intake' });
+    await rawIntakes.createIndex({ tenant_id: 1, created_at: -1 }, { name: 'ix_raw_intakes_tenant_created' });
+
+    const webhookLogs = db.collection('webhook_delivery_logs');
+    await webhookLogs.createIndex({ expires_at: 1 }, { expireAfterSeconds: 0, name: 'ttl_webhook_logs_expires_at' });
+    await webhookLogs.createIndex({ tenant_id: 1, delivery_id: 1 }, { unique: true, name: 'ux_webhook_logs_tenant_delivery' });
+    await webhookLogs.createIndex({ tenant_id: 1, event_id: 1, attempt: 1 }, { name: 'ix_webhook_logs_tenant_event_attempt' });
+
     console.log("MongoDB setup complete.");
+
   } catch (e) {
     console.error(e);
     process.exitCode = 1;

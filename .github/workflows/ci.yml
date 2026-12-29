@@ -33,3 +33,17 @@ jobs:
           npm run build
       - name: Docker Build
         run: docker build -t ironledger-omega:ci .
+      - name: Container Worker Smoke Test
+        run: |
+          docker run --rm --entrypoint node ironledger-omega:ci -e "
+            const guard = setTimeout(() => { console.error('pingWorker timed out'); process.exit(1); }, 10000);
+            (async () => {
+              const mod = await import('./apps/api/dist/services/pyWorker.js');
+              const fn = mod.pingWorker ?? mod.default?.pingWorker;
+              if (typeof fn !== 'function') throw new Error('pingWorker export not found');
+              const res = await fn();
+              clearTimeout(guard);
+              console.log(JSON.stringify(res));
+              process.exit(res && res.ok === true ? 0 : 1);
+            })().catch((e) => { clearTimeout(guard); console.error(e); process.exit(1); });
+          "
