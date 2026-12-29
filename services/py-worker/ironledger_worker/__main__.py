@@ -7,10 +7,7 @@ import platform
 import sys
 from typing import Any
 
-from .forensics import run_forensics, verify_audit_chain
-from .intake import parse_intake_payload
 from .money import WorkerInputError
-from .reconcile import reconcile_payload
 
 MAX_STDIN_BYTES = 4_194_304
 
@@ -82,6 +79,10 @@ def main() -> int:
 
     try:
         payload = _read_stdin_json()
+        from .forensics import run_forensics, verify_audit_chain
+        from .intake import parse_intake_payload
+        from .reconcile import reconcile_payload
+
         if args.mode == "parse-intake":
             result = parse_intake_payload(payload)
         elif args.mode == "reconcile":

@@ -89,17 +89,30 @@ function spawnOnce<T>(bin: string, mode: WorkerMode, inputJson: string | null, t
       env: buildSanitizedEnv(),
     });
 
+    let killTimer: NodeJS.Timeout | null = null;
+    const clearTimers = () => {
+      clearTimers();
+      if (killTimer) {
+        clearTimeout(killTimer);
+        killTimer = null;
+      }
+    };
+
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
-      child.kill();
+      child.kill('SIGTERM');
+      killTimer = setTimeout(() => {
+        if (child.exitCode === null) child.kill('SIGKILL');
+      }, 2000);
+      killTimer.unref();
       reject(new WorkerExecutionError('worker_timeout', 'Python worker timed out', false));
     }, timeoutMs);
 
     const finishError = (err: WorkerExecutionError) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      clearTimers();
       reject(err);
     };
 
@@ -126,7 +139,7 @@ function spawnOnce<T>(bin: string, mode: WorkerMode, inputJson: string | null, t
     child.on('close', (exitCode) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      clearTimers();
 
       const outText = Buffer.concat(outChunks).toString('utf8').trim();
       let parsed: unknown = null;
@@ -193,7 +206,7 @@ export async function runWorker<T>(mode: WorkerMode, payload?: Record<string, un
 
 export async function pingWorker(): Promise<{ ok: boolean; reason?: string }> {
   try {
-    const res = await runWorker<{ ok: boolean }>('ping', undefined, 6000);
+    const res = await runWorker<{ ok: boolean }>('ping', undefined, 15000);
     return res.ok === true ? { ok: true } : { ok: false, reason: 'invalid_payload' };
   } catch (err) {
     if (err instanceof WorkerBusyError) return { ok: false, reason: 'worker_busy' };

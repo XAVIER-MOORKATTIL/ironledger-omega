@@ -22,13 +22,13 @@ jobs:
       - name: API
         run: |
           cd apps/api
-          npm install
+          npm ci --no-audit --no-fund
           npm run typecheck
           npm run build
       - name: Web
         run: |
           cd apps/web
-          npm install
+          npm ci --no-audit --no-fund
           npm run typecheck
           npm run build
       - name: Docker Build
