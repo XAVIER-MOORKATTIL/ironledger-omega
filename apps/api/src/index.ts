@@ -19,6 +19,7 @@ import forensicsRouter from './routes/forensics.js';
 import analyticsRouter from './routes/analytics.js';
 import passkeyRouter from './routes/passkey.js';
 import sseRouter from './routes/sse.js';
+import webhooksRouter from './routes/webhooks.js';
 
 type DepStatus = { ok: boolean; reason?: string };
 
@@ -42,7 +43,8 @@ const cspDirectives = {
 };
 
 app.use(helmet({
-  contentSecurityPolicy: { useDefaults: false, directives: cspDirectives }
+  contentSecurityPolicy: { useDefaults: false, directives: cspDirectives },
+  frameguard: { action: 'deny' }
 }));
 
 // Mount intake before global 100kb parser so authenticated uploads can use 2mb JSON limit.
@@ -59,6 +61,7 @@ app.use('/api/outbox', outboxRouter);
 app.use('/api/forensics', forensicsRouter);
 app.use('/api/analytics', analyticsRouter);
 app.use('/api/auth/passkey', passkeyRouter);
+app.use('/api/webhooks', webhooksRouter);
 app.use('/api/events', sseRouter);
 
 app.get('/healthz', (req, res) => {

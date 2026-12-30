@@ -125,6 +125,8 @@ jobs:
           npm ci --no-audit --no-fund
           npm run typecheck
           npm run build
+      - name: Webhook SSRF & Crypto Guard
+        run: node tools/test_ssrf.mjs
       - name: Web
         run: |
           cd apps/web

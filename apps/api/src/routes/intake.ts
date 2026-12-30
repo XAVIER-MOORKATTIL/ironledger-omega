@@ -1,4 +1,5 @@
 import express, { Router, type Request, type Response } from 'express';
+import { tenantRateLimit } from '../lib/rateLimit.js';
 import { withTenantTx } from '../db/pg.js';
 import { authMiddleware, requireRole } from '../middleware/auth.js';
 import {
@@ -75,11 +76,15 @@ router.post(
   requireRole(['owner', 'accountant']),
   largeJsonParser,
   async (req: Request, res: Response): Promise<void> => {
-    if (!req.authContext) {
-      res.status(401).json({ error: 'unauthorized' });
-      return;
-    }
+    if (!req.authContext) { res.status(401).json({ error: 'unauthorized' }); return; }
     try {
+      const limit = await withTenantTx(req.authContext.tenantId, (client) => tenantRateLimit(client, 'intake_parse', 60, 60));
+      if (!limit.allowed) {
+        res.setHeader('Retry-After', String(Math.max(1, limit.retryAfter ?? 1)));
+        res.status(429).json({ error: 'rate_limit_exceeded', retryAfter: Math.max(1, limit.retryAfter ?? 1) });
+        return;
+      }
+      
       if (!isPlainObject(req.body)) throw new ApiError(400, 'invalid_request');
       const statement = extractStatementPayload(req.body);
       const result = await runWorker<Record<string, unknown>>('parse-intake', statement, 12_000);
