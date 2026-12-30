@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export type WorkerMode = 'ping' | 'parse-intake' | 'reconcile' | 'forensics' | 'verify-audit';
+export type WorkerMode = 'ping' | 'parse-intake' | 'reconcile' | 'forensics' | 'verify-audit' | 'export-xlsx' | 'eval-rule' | 'export-pdf' | 'dsa_audit' | 'merkle_proof' | 'analytics_report';
 
 export class WorkerBusyError extends Error {
   constructor() {

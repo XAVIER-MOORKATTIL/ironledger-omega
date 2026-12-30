@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ironledger-worker"
 version = "0.1.0"
-dependencies = []
+dependencies = ["fpdf2>=2.7.0"]
 requires-python = ">=3.11"
 
 [tool.setuptools.packages.find]

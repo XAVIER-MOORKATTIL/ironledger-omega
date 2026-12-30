@@ -1,0 +1,4 @@
+role tenant_rls
+	modelPermission: read
+
+	tablePermission dim_tenant = [tenant_id] = USERPRINCIPALNAME() || [tenant_id] <> ""

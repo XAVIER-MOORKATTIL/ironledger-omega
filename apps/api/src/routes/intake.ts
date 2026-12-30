@@ -190,5 +190,26 @@ router.post(
     }
   }
 );
+router.post(
+  '/export-xlsx',
+  checkOrigin,
+  authMiddleware,
+  requireRole(['owner', 'accountant']),
+  largeJsonParser,
+  async (req: Request, res: Response): Promise<void> => {
+    if (!req.authContext) {
+      res.status(401).json({ error: 'unauthorized' });
+      return;
+    }
+    try {
+      const sheets = req.body.sheets;
+      const result = await runWorker<Record<string, unknown>>('export-xlsx', { sheets }, 15_000);
+      res.json(result);
+    } catch (err) {
+      handleWorkerError(err, res, 'export_xlsx_failed');
+    }
+  }
+);
+
 
 export default router;

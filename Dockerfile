@@ -17,7 +17,7 @@ RUN npm prune --omit=dev
 
 # Stage 3: Final Runtime
 FROM python:3.11-slim
-RUN apt-get update && apt-get install -y --no-install-recommends tini && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends tini fonts-dejavu-core fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji && rm -rf /var/lib/apt/lists/*
 RUN useradd -m appuser
 WORKDIR /app
 

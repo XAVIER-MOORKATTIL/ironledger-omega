@@ -6,6 +6,8 @@ import ForensicsTab from './components/ForensicsTab';
 import IntakeTab from './components/IntakeTab';
 import LedgerTab from './components/LedgerTab';
 import OverviewTab from './components/OverviewTab';
+import AnalyticsTab from './components/AnalyticsTab';
+import DsaTab from './components/DsaTab';
 import { shortHash } from './money';
 import type { Account, AuthSession, HealthzResponse, Period, ReadyzResponse, TabId } from './types';
 
@@ -15,6 +17,8 @@ const NAV_ITEMS: Array<{ id: TabId; label: string }> = [
   { id: 'intake', label: 'Intake & Reconcile' },
   { id: 'forensics', label: 'Forensics & Benford' },
   { id: 'audit', label: 'Audit & Outbox' },
+  { id: 'analytics', label: 'Analytics & Trap 6' },
+  { id: 'dsa', label: 'DSA Kernels & Merkle' },
 ];
 
 export default function App() {
@@ -182,6 +186,12 @@ export default function App() {
         )}
         {activeTab === 'audit' && (
           <AuditTab role={session.role} />
+        )}
+        {activeTab === 'analytics' && (
+          <AnalyticsTab />
+        )}
+        {activeTab === 'dsa' && (
+          <DsaTab />
         )}
       </main>
     </div>

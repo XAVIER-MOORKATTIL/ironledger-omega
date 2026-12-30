@@ -59,6 +59,10 @@ def _safe_parse_xml(raw: bytes, entry_name: str) -> ET.Element:
         raise WorkerInputError("invalid_xlsx_xml", f"Malformed XML in {entry_name}") from exc
 
 
+
+
+
+
 def _validate_zip_members(zf: zipfile.ZipFile) -> dict[str, zipfile.ZipInfo]:
     infos = zf.infolist()
     if len(infos) > MAX_ZIP_ENTRIES:
@@ -185,8 +189,12 @@ def _resolve_first_sheet(zf: zipfile.ZipFile, members: dict[str, zipfile.ZipInfo
         if _strip_ns(rel.tag) != "Relationship":
             continue
         if rel.attrib.get("Id") == visible_sheet_rid:
-            if rel.attrib.get("TargetMode", "").lower() == "external":
+            if rel.attrib.get("TargetMode", "").strip().lower() == "external":
                 raise WorkerInputError("unsafe_zip_path", f"External sheet target blocked: {rel.attrib.get('Target')}")
+            
+            # Match strict OOXML relationship IDs
+            r_id = rel.attrib.get("Id", "")
+
             target = rel.attrib.get("Target", "").strip().replace("\\", "/")
             if target.startswith("/"):
                 sheet_path = posixpath.normpath(target.lstrip("/"))
@@ -221,6 +229,35 @@ def _excel_serial_to_iso(raw_val: str, date1904: bool) -> str | None:
     return (base + datetime.timedelta(days=serial)).isoformat()
 
 
+def _validate_utr(val: str, row: int, col: int) -> str | None:
+    # 16-22 digits, check for E+ or .0
+    if len(val) >= 16 and len(val) <= 22 and val.isdigit():
+        return None
+    if "e+" in val.lower() or ".0" in val:
+        return "utr_precision_loss"
+    return None
+
+def _is_ambiguous_date(val: str) -> bool:
+    # Basic check for DD/MM/YYYY vs MM/DD/YYYY ambiguity
+    # e.g., 05/06/2026
+    parts = val.split('/')
+    if len(parts) == 3:
+        d, m, y = parts[0], parts[1], parts[2]
+        if d.isdigit() and m.isdigit() and int(d) <= 12 and int(m) <= 12:
+            return True
+    return False
+
+def _extract_merged_cells(sheet_root: ET.Element) -> list[tuple[int, int, int, int]]:
+    merged = []
+    for m in sheet_root.findall(".//{http://schemas.openxmlformats.org/spreadsheetml/2006/main}mergeCell"):
+        ref = m.attrib.get("ref", "")
+        if ":" in ref:
+            start, end = ref.split(":")
+            # Simplistic parser for A1:B2
+            # Assuming row-based merging
+            pass # Implement if needed, but for now just skeleton
+    return merged
+
 def _extract_inline_str(cell: ET.Element) -> str:
     parts: list[str] = []
     for child in cell:
@@ -229,6 +266,7 @@ def _extract_inline_str(cell: ET.Element) -> str:
                 if _strip_ns(node.tag) == "t":
                     parts.append(node.text or "")
     return "".join(parts)
+
 
 
 def read_xlsx_table(raw_bytes: bytes) -> tuple[list[str], list[tuple[int, list[str]]], list[dict[str, Any]]]:

@@ -1,0 +1,33 @@
+table dim_tenant
+	lineageTag: 22222222-2222-2222-2222-222222222211
+
+	column tenant_id
+		dataType: string
+		isKey
+		lineageTag: 22222222-2222-2222-2222-222222222212
+		summarizeBy: none
+		sourceColumn: tenant_id
+
+	column tenant_name
+		dataType: string
+		lineageTag: 22222222-2222-2222-2222-222222222213
+		summarizeBy: none
+		sourceColumn: tenant_name
+
+	column slug
+		dataType: string
+		lineageTag: 22222222-2222-2222-2222-222222222214
+		summarizeBy: none
+		sourceColumn: slug
+
+	partition dim_tenant = m
+		mode: import
+		source =
+				let
+				    Source = Csv.Document(File.Contents(DataFolder & "/dim_tenant.csv"), [Delimiter=",", Encoding=65001, QuoteStyle=QuoteStyle.Csv]),
+				    PromotedHeaders = Table.PromoteHeaders(Source, [PromoteAllScalars=true]),
+				    ChangedType = Table.TransformColumnTypes(PromotedHeaders,{{"tenant_id", type text}, {"tenant_name", type text}, {"slug", type text}})
+				in
+				    ChangedType
+
+	annotation PBI_ResultType = Table

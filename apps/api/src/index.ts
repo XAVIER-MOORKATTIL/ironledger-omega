@@ -16,6 +16,9 @@ import auditRouter from './routes/audit.js';
 import outboxRouter from './routes/outbox.js';
 import intakeRouter from './routes/intake.js';
 import forensicsRouter from './routes/forensics.js';
+import analyticsRouter from './routes/analytics.js';
+import passkeyRouter from './routes/passkey.js';
+import sseRouter from './routes/sse.js';
 
 type DepStatus = { ok: boolean; reason?: string };
 
@@ -54,6 +57,9 @@ app.use('/api/trial-balance', trialBalanceRouter);
 app.use('/api/audit', auditRouter);
 app.use('/api/outbox', outboxRouter);
 app.use('/api/forensics', forensicsRouter);
+app.use('/api/analytics', analyticsRouter);
+app.use('/api/auth/passkey', passkeyRouter);
+app.use('/api/events', sseRouter);
 
 app.get('/healthz', (req, res) => {
   res.json({ ok: true, uptime_s: process.uptime(), mem_rss_mb: process.memoryUsage().rss / 1024 / 1024 });

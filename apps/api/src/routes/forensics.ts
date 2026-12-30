@@ -1,7 +1,7 @@
-import { Router, type Request, type Response } from 'express';
+import express, { Router, type Request, type Response } from 'express';
 import { withTenantTx } from '../db/pg.js';
-import { authMiddleware } from '../middleware/auth.js';
-import { ApiError, getPgErrorCode, getQueryString, parseIsoDate } from '../lib/http.js';
+import { authMiddleware, requireRole } from '../middleware/auth.js';
+import { ApiError, checkOrigin, getPgErrorCode, getQueryString, parseIsoDate } from '../lib/http.js';
 import { WorkerBusyError, WorkerExecutionError, runWorker } from '../services/pyWorker.js';
 import { log } from '../logger.js';
 
@@ -33,6 +33,7 @@ interface AuditRow {
 const MAX_ENTRIES = 5000;
 const MAX_AUDIT = 10000;
 
+const largeJsonParser = express.json({ limit: '2mb' });
 const router = Router();
 
 router.get('/scan', authMiddleware, async (req: Request, res: Response): Promise<void> => {
@@ -152,5 +153,55 @@ router.get('/scan', authMiddleware, async (req: Request, res: Response): Promise
     res.status(500).json({ error: 'internal_error' });
   }
 });
+router.post(
+  '/eval-rule',
+  checkOrigin,
+  authMiddleware,
+  requireRole(['owner', 'accountant']),
+  largeJsonParser,
+  async (req: Request, res: Response): Promise<void> => {
+    if (!req.authContext) {
+      res.status(401).json({ error: 'unauthorized' });
+      return;
+    }
+    try {
+      const { rule, context } = req.body;
+      const result = await runWorker<Record<string, unknown>>('eval-rule', { rule, context }, 5_000);
+      res.json(result);
+    } catch (err) {
+      if (err instanceof WorkerExecutionError) {
+        res.status(422).json({ error: err.code, detail: err.detail });
+        return;
+      }
+      res.status(500).json({ error: 'internal_error' });
+    }
+  }
+);
+
+router.post(
+  '/export-pdf',
+  checkOrigin,
+  authMiddleware,
+  requireRole(['owner', 'accountant']),
+  largeJsonParser,
+  async (req: Request, res: Response): Promise<void> => {
+    if (!req.authContext) {
+      res.status(401).json({ error: 'unauthorized' });
+      return;
+    }
+    try {
+      const { sha256, total, timestamp } = req.body;
+      const result = await runWorker<Record<string, unknown>>('export-pdf', { sha256, total, timestamp }, 15_000);
+      res.json(result);
+    } catch (err) {
+      if (err instanceof WorkerExecutionError) {
+        res.status(422).json({ error: err.code, detail: err.detail });
+        return;
+      }
+      res.status(500).json({ error: 'internal_error' });
+    }
+  }
+);
+
 
 export default router;

@@ -3,7 +3,7 @@ export type PeriodStatus = 'open' | 'closed' | 'locked';
 export type AccountType = 'asset' | 'liability' | 'equity' | 'revenue' | 'expense';
 export type JournalStatus = 'posted' | 'void_reversal';
 export type OutboxStatus = 'pending' | 'dispatched' | 'dead_letter';
-export type TabId = 'overview' | 'ledger' | 'intake' | 'forensics' | 'audit';
+export type TabId = 'overview' | 'ledger' | 'intake' | 'forensics' | 'audit' | 'analytics' | 'dsa';
 
 export interface DepStatus {
   ok: boolean;

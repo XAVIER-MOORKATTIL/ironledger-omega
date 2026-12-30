@@ -44,7 +44,7 @@ function getCookieOptions() {
   const isProd = process.env.NODE_ENV === 'production' || Boolean(process.env.APP_ORIGIN?.startsWith('https://'));
   return {
     httpOnly: true,
-    sameSite: 'lax' as const,
+    sameSite: 'strict' as const,
     path: '/',
     secure: isProd,
   };

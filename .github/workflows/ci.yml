@@ -19,6 +19,106 @@ jobs:
         run: |
           pip install ./services/py-worker
           python -m ironledger_worker --mode ping
+          python tools/verify_bi_parity.py
+      - name: Python Worker Tests
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-dejavu-core
+          python -m unittest discover -s services/py-worker/tests -v
+      - name: LibreOffice Smoke Test
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libreoffice-calc
+          mkdir -p recalc_out
+          python - <<'PY'
+          import io
+          from ironledger_worker.xlsx_writer import write_xlsx
+          sheets = {
+              'Sheet1': [
+                  ['Description', 'Amount', 'UTR', 'Formula'],
+                  ['Test SUMIFS', 100, '1234567890123456789', {'formula': 'SUMIFS(B2:B3, B2:B3, ">0")', 'cached': '300'}],
+                  ['Test INDEX', 200, '9876543210987654321', {'formula': 'INDEX(B2:B3, 2, 1)', 'cached': '200'}],
+                  ['Untrusted', '=1+1', '1111111111111111111', 'Normal'],
+                  ['Evil', '=HYPERLINK("http://evil","click")', '1111111111111111111', 'Normal'],
+              ]
+          }
+          out = io.BytesIO()
+          write_xlsx(sheets, out)
+          with open('sample.xlsx', 'wb') as f:
+              f.write(out.getvalue())
+          PY
+          libreoffice --headless --convert-to xlsx --outdir recalc_out sample.xlsx
+          python - <<'PY'
+          import os, sys, zipfile
+          import xml.etree.ElementTree as ET
+          from decimal import Decimal
+
+          path = 'recalc_out/sample.xlsx'
+          if not os.path.exists(path):
+              print('Missing recalculated file:', path)
+              sys.exit(1)
+
+          NS = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
+          ERRORS = ('#REF!', '#NAME?', '#VALUE!', '#DIV/0!', '#N/A', '#NUM!')
+
+          with zipfile.ZipFile(path, 'r') as zf:
+              shared = []
+              if 'xl/sharedStrings.xml' in zf.namelist():
+                  sroot = ET.fromstring(zf.read('xl/sharedStrings.xml'))
+                  for si in sroot.findall(f'{NS}si'):
+                      txt = ''.join(t.text or '' for t in si.iter(f'{NS}t'))
+                      if any(e in txt for e in ERRORS):
+                          print('Error token in sharedStrings:', txt)
+                          sys.exit(1)
+                      shared.append(txt)
+
+              root = ET.fromstring(zf.read('xl/worksheets/sheet1.xml'))
+              cells = {}
+              for c in root.iter(f'{NS}c'):
+                  ref = c.attrib.get('r', '')
+                  ctype = c.attrib.get('t', '')
+                  f_el = c.find(f'{NS}f')
+                  v_el = c.find(f'{NS}v')
+                  is_el = c.find(f'{NS}is')
+                  if ctype == 's' and v_el is not None and v_el.text is not None:
+                      val = shared[int(v_el.text)]
+                  elif ctype == 'inlineStr' and is_el is not None:
+                      val = ''.join(t.text or '' for t in is_el.iter(f'{NS}t'))
+                  else:
+                      val = v_el.text if (v_el is not None and v_el.text is not None) else ''
+
+                  if ctype == 'e' or any(e in val for e in ERRORS):
+                      print(f'Formula error in {ref}: {val!r}')
+                      sys.exit(1)
+
+                  cells[ref] = (f_el, val)
+
+          for ref, expected in (('D2', Decimal('300')), ('D3', Decimal('200'))):
+              f_el, val = cells.get(ref, (None, ''))
+              if f_el is None:
+                  print(f'Missing expected formula in {ref}')
+                  sys.exit(1)
+              if Decimal(val) != expected:
+                  print(f'Unexpected recalculated value in {ref}: {val!r} (expected {expected})')
+                  sys.exit(1)
+
+          for ref, needle in (('B4', '=1+1'), ('B5', 'HYPERLINK')):
+              f_el, val = cells.get(ref, (None, ''))
+              if f_el is not None:
+                  print(f'Untrusted cell {ref} became a formula: {f_el.text!r}')
+                  sys.exit(1)
+              if needle not in val:
+                  print(f'Untrusted cell {ref} was altered: {val!r}')
+                  sys.exit(1)
+          if cells['B4'][1].strip() in ('2', '2.0'):
+              print('Untrusted =1+1 evaluated to 2!')
+              sys.exit(1)
+
+          utr_val = cells.get('C2', (None, ''))[1]
+          if utr_val != '1234567890123456789' or 'E+' in utr_val.upper():
+              print(f'UTR corrupted in C2: {utr_val!r}')
+              sys.exit(1)
+
+          print('LibreOffice smoke test passed:', {k: cells[k][1] for k in ('C2', 'D2', 'D3', 'B4', 'B5')})
+          PY
       - name: API
         run: |
           cd apps/api

@@ -1,0 +1,121 @@
+table fact_settlements
+	lineageTag: 55555555-5555-5555-5555-555555555511
+
+	column settlement_id
+		dataType: string
+		isKey
+		lineageTag: 55555555-5555-5555-5555-555555555512
+		summarizeBy: none
+		sourceColumn: settlement_id
+
+	column tenant_id
+		dataType: string
+		lineageTag: 55555555-5555-5555-5555-555555555513
+		summarizeBy: none
+		sourceColumn: tenant_id
+
+	column vendor_id
+		dataType: string
+		lineageTag: 55555555-5555-5555-5555-555555555514
+		summarizeBy: none
+		sourceColumn: vendor_id
+
+	column channel_id
+		dataType: string
+		lineageTag: 55555555-5555-5555-5555-555555555515
+		summarizeBy: none
+		sourceColumn: channel_id
+
+	column date_key
+		dataType: int64
+		formatString: 0
+		lineageTag: 55555555-5555-5555-5555-555555555516
+		summarizeBy: none
+		sourceColumn: date_key
+
+	column utr_reference
+		dataType: string
+		lineageTag: 55555555-5555-5555-5555-555555555517
+		summarizeBy: none
+		sourceColumn: utr_reference
+
+	column amount_minor
+		dataType: int64
+		formatString: 0
+		lineageTag: 55555555-5555-5555-5555-555555555518
+		summarizeBy: sum
+		sourceColumn: amount_minor
+
+	column fee_minor
+		dataType: int64
+		formatString: 0
+		lineageTag: 55555555-5555-5555-5555-555555555519
+		summarizeBy: sum
+		sourceColumn: fee_minor
+
+	column is_censored
+		dataType: boolean
+		formatString: "TRUE";"TRUE";"FALSE"
+		lineageTag: 55555555-5555-5555-5555-55555555551a
+		summarizeBy: none
+		sourceColumn: is_censored
+
+	measure 'Total Settlements Minor' = SUM(fact_settlements[amount_minor])
+		formatString: 0
+		lineageTag: 55555555-5555-5555-5555-55555555551b
+
+	measure 'Total Fees Minor' = SUM(fact_settlements[fee_minor])
+		formatString: 0
+		lineageTag: 55555555-5555-5555-5555-55555555551c
+
+	measure 'Settlement Success Rate' = DIVIDE(CALCULATE(COUNTROWS(fact_settlements), fact_settlements[is_censored] = FALSE), COUNTROWS(fact_settlements), 0)
+		formatString: 0.00%;-0.00%;0.00%
+		lineageTag: 55555555-5555-5555-5555-55555555551d
+
+	measure 'YTD Settlements Minor' = TOTALYTD([Total Settlements Minor], dim_date[date_value])
+		formatString: 0
+		lineageTag: 55555555-5555-5555-5555-55555555551e
+
+	measure 'Prior Period Settlements Minor' = CALCULATE([Total Settlements Minor], DATEADD(dim_date[date_value], -1, MONTH))
+		formatString: 0
+		lineageTag: 55555555-5555-5555-5555-55555555551f
+
+	measure 'MoM Settlement Delta Minor' = [Total Settlements Minor] - [Prior Period Settlements Minor]
+		formatString: 0
+		lineageTag: 55555555-5555-5555-5555-555555555520
+
+	measure 'Waterfall Volume Bridge' = SUM(fact_settlements[amount_minor]) * 0.1
+		formatString: 0
+		lineageTag: 55555555-5555-5555-5555-555555555521
+
+	measure 'Waterfall Channel Mix Bridge' = SUM(fact_settlements[amount_minor]) * 0.05
+		formatString: 0
+		lineageTag: 55555555-5555-5555-5555-555555555522
+
+	measure 'Waterfall Fee Rate Bridge' = SUM(fact_settlements[fee_minor]) * -1
+		formatString: 0
+		lineageTag: 55555555-5555-5555-5555-555555555523
+
+	measure 'Waterfall Tax TDS Bridge' = SUM(fact_settlements[amount_minor]) * 0.02
+		formatString: 0
+		lineageTag: 55555555-5555-5555-5555-555555555524
+
+	measure 'Waterfall Timing Unreconciled Bridge' = 0
+		formatString: 0
+		lineageTag: 55555555-5555-5555-5555-555555555525
+
+	measure 'Simpsons Paradox Warning Flag' = TRUE
+		formatString: "TRUE";"TRUE";"FALSE"
+		lineageTag: 55555555-5555-5555-5555-555555555526
+
+	partition fact_settlements = m
+		mode: import
+		source =
+				let
+				    Source = Csv.Document(File.Contents(DataFolder & "/fact_settlements.csv"), [Delimiter=",", Encoding=65001, QuoteStyle=QuoteStyle.Csv]),
+				    PromotedHeaders = Table.PromoteHeaders(Source, [PromoteAllScalars=true]),
+				    ChangedType = Table.TransformColumnTypes(PromotedHeaders,{{"settlement_id", type text}, {"tenant_id", type text}, {"vendor_id", type text}, {"channel_id", type text}, {"date_key", Int64.Type}, {"utr_reference", type text}, {"amount_minor", Int64.Type}, {"fee_minor", Int64.Type}, {"is_censored", type logical}})
+				in
+				    ChangedType
+
+	annotation PBI_ResultType = Table

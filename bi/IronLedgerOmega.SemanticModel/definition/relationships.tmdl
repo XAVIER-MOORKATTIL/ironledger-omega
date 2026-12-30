@@ -1,0 +1,29 @@
+relationship fact_settlements_dim_date
+	fromColumn: fact_settlements.date_key
+	toColumn: dim_date.date_key
+	crossFilteringBehavior: oneDirection
+
+relationship fact_settlements_dim_tenant
+	fromColumn: fact_settlements.tenant_id
+	toColumn: dim_tenant.tenant_id
+	crossFilteringBehavior: oneDirection
+
+relationship fact_settlements_dim_vendor
+	fromColumn: fact_settlements.vendor_id
+	toColumn: dim_vendor.vendor_id
+	crossFilteringBehavior: oneDirection
+
+relationship fact_settlements_dim_channel
+	fromColumn: fact_settlements.channel_id
+	toColumn: dim_channel.channel_id
+	crossFilteringBehavior: oneDirection
+
+relationship fact_journal_postings_dim_date
+	fromColumn: fact_journal_postings.date_key
+	toColumn: dim_date.date_key
+	crossFilteringBehavior: oneDirection
+
+relationship fact_journal_postings_dim_tenant
+	fromColumn: fact_journal_postings.tenant_id
+	toColumn: dim_tenant.tenant_id
+	crossFilteringBehavior: oneDirection

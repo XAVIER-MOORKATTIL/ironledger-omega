@@ -242,6 +242,27 @@ export function runForensicsScan(params: {
   return requestJson<ForensicsScanResponse>(`/api/forensics/scan?${qs.toString()}`);
 }
 
+export function runAnalyticsReport(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return requestJson<Record<string, unknown>>('/api/analytics/report', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function runDsaAudit(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return requestJson<Record<string, unknown>>('/api/analytics/dsa', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function verifyMerkleProof(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return requestJson<Record<string, unknown>>('/api/analytics/merkle', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
 export function errorMessage(err: unknown): string {
   if (err instanceof ApiClientError) {
     return err.detail ? `${err.code} — ${err.detail}` : err.code;

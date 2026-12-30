@@ -1,0 +1,11 @@
+{
+  "version": "1.0",
+  "artifacts": [
+    {
+      "semanticModel": {
+        "path": "IronLedgerOmega.SemanticModel"
+      }
+    }
+  ],
+  "settings": {}
+}

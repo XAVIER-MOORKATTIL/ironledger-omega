@@ -9,13 +9,13 @@ import {
   generateSessionToken,
   setSessionCookie,
   clearSessionCookie,
-  validateOrigin,
   parseSlug,
   parseEmail,
   parsePassword,
   parseLoginPassword,
   parseNonEmptyString,
 } from '../lib/security.js';
+import { checkOrigin } from '../lib/http.js';
 import { authMiddleware, type UserRole } from '../middleware/auth.js';
 import { log } from '../logger.js';
 
@@ -63,14 +63,6 @@ function getPgErrorCode(err: unknown): string | undefined {
 
 function isValidationError(err: unknown): boolean {
   return err instanceof Error && VALIDATION_ERRORS.has(err.message);
-}
-
-function checkOrigin(req: Request, res: Response, next: NextFunction): void {
-  if (!validateOrigin(req)) {
-    res.status(403).json({ error: 'invalid_origin' });
-    return;
-  }
-  next();
 }
 
 async function insertAuditEvent(client: PoolClient, params: AuditParams): Promise<void> {
