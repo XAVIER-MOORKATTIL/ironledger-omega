@@ -84,29 +84,21 @@ table fact_settlements
 		formatString: 0
 		lineageTag: 55555555-5555-5555-5555-555555555520
 
-	measure 'Waterfall Volume Bridge' = SUM(fact_settlements[amount_minor]) * 0.1
-		formatString: 0
+	measure 'Blended Fee Rate' = DIVIDE([Total Fees Minor], [Total Settlements Minor], 0)
+		formatString: 0.0000;-0.0000;0.0000
 		lineageTag: 55555555-5555-5555-5555-555555555521
 
-	measure 'Waterfall Channel Mix Bridge' = SUM(fact_settlements[amount_minor]) * 0.05
+	measure 'Settled Amount Minor' = CALCULATE(SUM(fact_settlements[amount_minor]), fact_settlements[is_censored] = FALSE)
 		formatString: 0
 		lineageTag: 55555555-5555-5555-5555-555555555522
 
-	measure 'Waterfall Fee Rate Bridge' = SUM(fact_settlements[fee_minor]) * -1
+	measure 'Censored Open Amount Minor' = CALCULATE(SUM(fact_settlements[amount_minor]), fact_settlements[is_censored] = TRUE)
 		formatString: 0
 		lineageTag: 55555555-5555-5555-5555-555555555523
 
-	measure 'Waterfall Tax TDS Bridge' = SUM(fact_settlements[amount_minor]) * 0.02
+	measure 'Net Settlement Minor' = [Total Settlements Minor] - [Total Fees Minor]
 		formatString: 0
 		lineageTag: 55555555-5555-5555-5555-555555555524
-
-	measure 'Waterfall Timing Unreconciled Bridge' = 0
-		formatString: 0
-		lineageTag: 55555555-5555-5555-5555-555555555525
-
-	measure 'Simpsons Paradox Warning Flag' = TRUE
-		formatString: "TRUE";"TRUE";"FALSE"
-		lineageTag: 55555555-5555-5555-5555-555555555526
 
 	partition fact_settlements = m
 		mode: import

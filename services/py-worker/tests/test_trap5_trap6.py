@@ -20,7 +20,6 @@ from ironledger_worker.analytics.waterfall import calculate_waterfall_bridge
 class TestTrap5Trap6(unittest.TestCase):
 
     def test_tarjan_deep_graph(self):
-        # 10k node chain triggering no RecursionError
         n = 5000
         graph = {str(i): [str(i + 1)] for i in range(n)}
         graph[str(n)] = ["0"]
@@ -80,20 +79,27 @@ class TestTrap5Trap6(unittest.TestCase):
         root = tree.get_root()
         proof = tree.get_proof(0)
         self.assertTrue(verify_merkle_proof("tx1", proof, root))
-        # Tampered
         self.assertFalse(verify_merkle_proof("tx1-tampered", proof, root))
 
     def test_simpsons_paradox(self):
         period_a = [
-            {"cohort": "North", "successes": 80, "total": 100},
-            {"cohort": "South", "successes": 90, "total": 900},
+            {"cohort": "Region North", "successes": 18, "total": 20},
+            {"cohort": "Region South", "successes": 50, "total": 100},
         ]
         period_b = [
-            {"cohort": "North", "successes": 630, "total": 900},
-            {"cohort": "South", "successes": 5, "total": 100},
+            {"cohort": "Region North", "successes": 85, "total": 100},
+            {"cohort": "Region South", "successes": 9, "total": 20},
         ]
         res = analyze_simpsons_paradox(period_a, period_b)
         self.assertTrue(res["simpsonsParadoxWarning"])
+        self.assertIn("rateEffect", res)
+        self.assertIn("mixShiftEffect", res)
+        # Verify decomposition reconciliation
+        blended_diff = Decimal(res["blendedDiff"])
+        rate_eff = Decimal(res["rateEffect"])
+        mix_eff = Decimal(res["mixShiftEffect"])
+        resid = Decimal(res["decompositionResidual"])
+        self.assertAlmostEqual(float(blended_diff), float(rate_eff + mix_eff + resid), places=12)
 
     def test_robust_outliers(self):
         amounts = [1000, 1050, 1020, 1010, 1030, 500000]
@@ -108,13 +114,25 @@ class TestTrap5Trap6(unittest.TestCase):
         res = predict_settlement_lag(invoices, "2026-01-10T00:00:00Z")
         self.assertEqual(res["totalInvoices"], 2)
         self.assertEqual(res["censoredOpenCount"], 1)
+        self.assertIsInstance(res["averageLagDays"], str)
+        self.assertIn("kaplanMeierCurve", res)
 
-        # Leakage guard test
+        # Timezone offset / leakage test (createdAt > cutoff_ts)
         bad_invoices = [
             {"invoiceDate": "2026-01-01", "settledDate": None, "createdAt": "2026-01-15T00:00:00Z"}
         ]
         with self.assertRaises(ValueError):
             predict_settlement_lag(bad_invoices, "2026-01-10T00:00:00Z")
+
+        # Empty / invalid timestamp tests
+        from ironledger_worker.analytics.settlement_lag import datetime_from_iso
+        with self.assertRaises(ValueError):
+            datetime_from_iso("")
+        with self.assertRaises(ValueError):
+            datetime_from_iso(None)
+        with self.assertRaises(ValueError):
+            datetime_from_iso("not-a-date")
+
 
     def test_waterfall_bridge(self):
         buckets = {
@@ -124,11 +142,10 @@ class TestTrap5Trap6(unittest.TestCase):
             "taxTds": -2000,
             "timingUnreconciled": 3000,
         }
-        # sum buckets = 25000
         res = calculate_waterfall_bridge(100000, 125000, buckets)
         self.assertEqual(res["residualMinor"], "0")
         self.assertTrue(res["ok"])
 
-        # Unbalanced residual should raise error
         with self.assertRaises(ValueError):
             calculate_waterfall_bridge(100000, 130000, buckets)
+

@@ -1,5 +1,5 @@
 period,cohort,successes,total
-periodA,Region North,90,100
-periodA,Region South,10,20
-periodB,Region North,80,100
-periodB,Region South,45,50
+periodA,Region North,18,20
+periodA,Region South,50,100
+periodB,Region North,85,100
+periodB,Region South,9,20
