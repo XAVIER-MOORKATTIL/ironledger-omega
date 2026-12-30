@@ -175,7 +175,8 @@ def main() -> int:
             total_raw = payload.get("total") or "0"
             total = Decimal(str(total_raw))
             timestamp = str(payload.get("timestamp") or datetime.datetime.now(datetime.timezone.utc).isoformat())
-            pdf_bytes = generate_pdf(sha256, total, timestamp)
+            unicode_note = str(payload.get("unicode_note") or "")
+            pdf_bytes = generate_pdf(sha256, total, timestamp, unicode_note=unicode_note)
             result = {"ok": True, "contentBase64": base64.b64encode(pdf_bytes).decode("utf-8")}
         else:
             raise WorkerInputError("unsupported_mode", args.mode)
