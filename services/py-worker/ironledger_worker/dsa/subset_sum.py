@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from bisect import bisect_left
 from typing import Any
 
 
@@ -31,7 +32,7 @@ def reconcile_split_settlement(
         right = inv_amounts[mid:]
 
         # Generate all sums for left
-        left_sums: dict[int, list[int]] = {}
+        left_sums: dict[int, int] = {}
         sz_l = len(left)
         for i in range(1 << sz_l):
             s = 0
@@ -42,7 +43,9 @@ def reconcile_split_settlement(
                     mask |= (1 << j)
             left_sums[s] = mask
 
-        # Check right combinations
+        left_keys = sorted(left_sums) if tolerance_minor > 0 else []
+
+        # Check right combinations in O(1) (exact) or O(log 2^(n/2)) (tolerance > 0)
         sz_r = len(right)
         nodes_checked = 0
         for i in range(1 << sz_r):
@@ -57,31 +60,47 @@ def reconcile_split_settlement(
                     mask_r |= (1 << j)
 
             needed = target_minor - s_r
-            # Check within tolerance
-            for cand_s, mask_l in left_sums.items():
-                diff = abs(cand_s + s_r - target_minor)
-                if diff <= tolerance_minor:
-                    selected_ids: list[str] = []
-                    for j in range(sz_l):
-                        if (mask_l >> j) & 1:
-                            selected_ids.append(left[j][0])
-                    for j in range(sz_r):
-                        if (mask_r >> j) & 1:
-                            selected_ids.append(right[j][0])
-                    total_sum = cand_s + s_r
-                    return {
-                        "matched": True,
-                        "selectedInvoiceIds": selected_ids,
-                        "sumMinor": str(total_sum),
-                        "diffMinor": str(total_sum - target_minor),
-                        "nodesChecked": nodes_checked,
-                    }
+            cand_s: int | None = None
+            mask_l: int | None = None
+            if tolerance_minor == 0:
+                hit_mask = left_sums.get(needed)
+                if hit_mask is not None:
+                    cand_s = needed
+                    mask_l = hit_mask
+            else:
+                pos = bisect_left(left_keys, needed - tolerance_minor)
+                if pos < len(left_keys) and left_keys[pos] <= needed + tolerance_minor:
+                    cand_s = left_keys[pos]
+                    mask_l = left_sums[cand_s]
+
+            if cand_s is not None and mask_l is not None:
+                selected_ids: list[str] = []
+                for j in range(sz_l):
+                    if (mask_l >> j) & 1:
+                        selected_ids.append(left[j][0])
+                for j in range(sz_r):
+                    if (mask_r >> j) & 1:
+                        selected_ids.append(right[j][0])
+                total_sum = cand_s + s_r
+                return {
+                    "matched": True,
+                    "selectedInvoiceIds": selected_ids,
+                    "sumMinor": str(total_sum),
+                    "diffMinor": str(total_sum - target_minor),
+                    "nodesChecked": nodes_checked,
+                }
 
     # Fallback / branch and bound for larger n or if meet-in-the-middle didn't hit exact tolerance
     best_diff = abs(target_minor)
     best_combo: list[str] = []
     best_sum = 0
     nodes = 0
+    rem_pos = [0] * (n + 1)
+    rem_neg = [0] * (n + 1)
+    for k in range(n - 1, -1, -1):
+        amt_k = inv_amounts[k][1]
+        rem_pos[k] = rem_pos[k + 1] + (amt_k if amt_k > 0 else 0)
+        rem_neg[k] = rem_neg[k + 1] + (amt_k if amt_k < 0 else 0)
 
     def backtrack(idx: int, current_sum: int, current_ids: list[str]) -> bool:
         nonlocal best_diff, best_combo, best_sum, nodes
@@ -104,7 +123,11 @@ def reconcile_split_settlement(
         if idx >= len(inv_amounts):
             return False
 
-        # Prune if remaining max possible sum cannot reach target within tolerance
+        # Prune if remaining positive/negative bounds cannot beat best_diff
+        if current_sum + rem_pos[idx] < target_minor - best_diff:
+            return False
+        if current_sum + rem_neg[idx] > target_minor + best_diff:
+            return False
         inv_id, amt = inv_amounts[idx]
 
         # Try including

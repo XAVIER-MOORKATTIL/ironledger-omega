@@ -195,47 +195,242 @@ def parse_tmdl_measures(bi_dir: Path) -> dict[str, str]:
     return measures
 
 
+_DAX_TOKEN_RE = re.compile(
+    r"""
+    (?P<WS>\s+)
+    | (?P<COLREF>[A-Za-z_][A-Za-z0-9_]*\[[^\]]+\])
+    | (?P<MEASREF>\[[^\]]+\])
+    | (?P<IDENT>[A-Za-z_][A-Za-z0-9_]*)
+    | (?P<NUMBER>\d+(?:\.\d+)?)
+    | (?P<STRING>"(?:[^"]|"")*")
+    | (?P<NEQ><>)
+    | (?P<OP>[(),+\-*/=])
+    """,
+    re.VERBOSE,
+)
+
+
+def _tokenize_dax(expr: str) -> list[tuple[str, str]]:
+    tokens: list[tuple[str, str]] = []
+    pos = 0
+    length = len(expr)
+    while pos < length:
+        m = _DAX_TOKEN_RE.match(expr, pos)
+        if not m:
+            raise ValueError(f"Unexpected token in DAX expression at offset {pos}: {expr[pos:pos + 24]!r}")
+        kind = m.lastgroup
+        if kind is not None and kind != "WS":
+            tokens.append((kind, m.group(kind)))
+        pos = m.end()
+    return tokens
+
+
+class _DaxParser:
+    def __init__(self, tokens: list[tuple[str, str]]) -> None:
+        self.tokens = tokens
+        self.pos = 0
+
+    def _peek(self) -> tuple[str, str] | None:
+        return self.tokens[self.pos] if self.pos < len(self.tokens) else None
+
+    def _consume(self, expected_kind: str | None = None, expected_val: str | None = None) -> tuple[str, str]:
+        tok = self._peek()
+        if tok is None:
+            raise ValueError("Unexpected end of DAX expression")
+        if expected_kind is not None and tok[0] != expected_kind:
+            raise ValueError(f"Expected {expected_kind}, got {tok}")
+        if expected_val is not None and tok[1] != expected_val:
+            raise ValueError(f"Expected {expected_val!r}, got {tok}")
+        self.pos += 1
+        return tok
+
+    def parse(self) -> tuple[Any, ...]:
+        node = self._parse_add()
+        if self._peek() is not None:
+            raise ValueError(f"Trailing token in DAX expression: {self._peek()}")
+        return node
+
+    def _parse_add(self) -> tuple[Any, ...]:
+        node = self._parse_mul()
+        while (tok := self._peek()) is not None and tok[0] == "OP" and tok[1] in ("+", "-"):
+            self._consume()
+            right = self._parse_mul()
+            node = ("binop", tok[1], node, right)
+        return node
+
+    def _parse_mul(self) -> tuple[Any, ...]:
+        node = self._parse_unary()
+        while (tok := self._peek()) is not None and tok[0] == "OP" and tok[1] in ("*", "/"):
+            self._consume()
+            right = self._parse_unary()
+            node = ("binop", tok[1], node, right)
+        return node
+
+    def _parse_unary(self) -> tuple[Any, ...]:
+        tok = self._peek()
+        if tok is not None and tok[0] == "OP" and tok[1] == "-":
+            self._consume()
+            return ("neg", self._parse_unary())
+        return self._parse_primary()
+
+    @staticmethod
+    def _split_colref(raw: str) -> tuple[str, str]:
+        tbl, col = raw.split("[", 1)
+        return tbl, col[:-1]
+
+    def _parse_primary(self) -> tuple[Any, ...]:
+        tok = self._peek()
+        if tok is None:
+            raise ValueError("Unexpected end of DAX expression")
+        kind, val = tok
+        if kind == "NUMBER":
+            self._consume()
+            return ("num", int(val) if "." not in val else Decimal(val))
+        if kind == "STRING":
+            self._consume()
+            return ("str", val[1:-1].replace('""', '"'))
+        if kind == "MEASREF":
+            self._consume()
+            return ("measure", val[1:-1])
+        if kind == "COLREF":
+            self._consume()
+            tbl, col = self._split_colref(val)
+            return ("col", tbl, col)
+        if kind == "OP" and val == "(":
+            self._consume()
+            inner = self._parse_add()
+            self._consume("OP", ")")
+            return inner
+        if kind == "IDENT":
+            upper = val.upper()
+            self._consume()
+            nxt = self._peek()
+            if upper in ("TRUE", "FALSE"):
+                if nxt == ("OP", "("):
+                    self._consume("OP", "(")
+                    self._consume("OP", ")")
+                return ("bool", upper == "TRUE")
+            if nxt == ("OP", "("):
+                self._consume("OP", "(")
+                args: list[tuple[Any, ...]] = []
+                if self._peek() != ("OP", ")"):
+                    args.append(self._parse_arg(is_filter=False))
+                    arg_idx = 1
+                    while self._peek() == ("OP", ","):
+                        self._consume("OP", ",")
+                        args.append(self._parse_arg(is_filter=(upper == "CALCULATE" and arg_idx >= 1)))
+                        arg_idx += 1
+                self._consume("OP", ")")
+                return ("call", upper, args)
+            return ("ident", val)
+        raise ValueError(f"Unexpected token in DAX expression: {tok}")
+
+    def _parse_arg(self, is_filter: bool = False) -> tuple[Any, ...]:
+        if is_filter:
+            tok = self._peek()
+            if tok is not None and tok[0] == "COLREF":
+                next_tok = self.tokens[self.pos + 1] if self.pos + 1 < len(self.tokens) else None
+                if next_tok is not None and (next_tok == ("OP", "=") or next_tok[0] == "NEQ"):
+                    col_tok = self._consume("COLREF")
+                    op_tok = self._consume()
+                    rhs = self._parse_primary()
+                    tbl, col = self._split_colref(col_tok[1])
+                    return ("filter", tbl, col, op_tok[1], rhs)
+        return self._parse_add()
+
+
+def _eval_dax_ast(
+    node: tuple[Any, ...],
+    tables: dict[str, list[dict]],
+    measures: dict[str, str],
+    stack: frozenset[str],
+) -> Any:
+    tag = node[0]
+    if tag in ("num", "bool", "str"):
+        return node[1]
+    if tag == "neg":
+        return -_eval_dax_ast(node[1], tables, measures, stack)
+    if tag == "measure":
+        ref_name = node[1]
+        if ref_name in stack:
+            raise ValueError(f"Cyclic DAX measure reference: {ref_name}")
+        ref_expr = measures.get(ref_name)
+        if not ref_expr:
+            raise ValueError(f"Unknown referenced measure: {ref_name}")
+        ref_ast = _DaxParser(_tokenize_dax(ref_expr)).parse()
+        return _eval_dax_ast(ref_ast, tables, measures, stack | {ref_name})
+    if tag == "binop":
+        op, left_node, right_node = node[1], node[2], node[3]
+        lv = _eval_dax_ast(left_node, tables, measures, stack)
+        rv = _eval_dax_ast(right_node, tables, measures, stack)
+        if op == "+":
+            return lv + rv
+        if op == "-":
+            return lv - rv
+        if op == "*":
+            return lv * rv
+        if op == "/":
+            if rv == 0:
+                raise ZeroDivisionError("DAX division by zero")
+            return (Decimal(lv) / Decimal(rv)).quantize(Decimal("0.000001"))
+        raise ValueError(f"Unsupported DAX binary operator: {op}")
+    if tag == "call":
+        fn, args = node[1], node[2]
+        if fn == "SUM":
+            if len(args) != 1 or args[0][0] != "col":
+                raise ValueError(f"SUM expects single table[column] argument, got {args}")
+            _, tbl, col = args[0]
+            if tbl not in tables:
+                raise ValueError(f"Unknown DAX table: {tbl}")
+            return sum(row[col] for row in tables[tbl])
+        if fn == "COUNTROWS":
+            if len(args) != 1 or args[0][0] != "ident":
+                raise ValueError(f"COUNTROWS expects single table argument, got {args}")
+            tbl = args[0][1]
+            if tbl not in tables:
+                raise ValueError(f"Unknown DAX table: {tbl}")
+            return len(tables[tbl])
+        if fn == "DIVIDE":
+            if len(args) not in (2, 3):
+                raise ValueError(f"DIVIDE expects 2 or 3 arguments, got {len(args)}")
+            num = _eval_dax_ast(args[0], tables, measures, stack)
+            den = _eval_dax_ast(args[1], tables, measures, stack)
+            alt = _eval_dax_ast(args[2], tables, measures, stack) if len(args) == 3 else 0
+            if den == 0:
+                return Decimal(alt) if not isinstance(alt, Decimal) else alt
+            return (Decimal(num) / Decimal(den)).quantize(Decimal("0.000001"))
+        if fn == "CALCULATE":
+            if len(args) < 1:
+                raise ValueError("CALCULATE expects at least 1 argument")
+            filtered = {k: list(v) for k, v in tables.items()}
+            for flt in args[1:]:
+                if flt[0] != "filter":
+                    raise ValueError(f"Unsupported CALCULATE filter AST node: {flt}")
+                _, tbl, col, op, rhs_node = flt
+                if tbl not in filtered:
+                    raise ValueError(f"Unknown DAX table in CALCULATE filter: {tbl}")
+                rhs_val = _eval_dax_ast(rhs_node, tables, measures, stack)
+                if op == "=":
+                    filtered[tbl] = [row for row in filtered[tbl] if row[col] == rhs_val]
+                elif op == "<>":
+                    filtered[tbl] = [row for row in filtered[tbl] if row[col] != rhs_val]
+                else:
+                    raise ValueError(f"Unsupported CALCULATE filter operator: {op}")
+            return _eval_dax_ast(args[0], filtered, measures, stack)
+        raise ValueError(f"Unsupported DAX function: {fn}")
+    raise ValueError(f"Unsupported DAX AST node: {node}")
+
+
 def evaluate_dax_measure(measure_name: str, measures: dict[str, str], settlements: list[dict], postings: list[dict]) -> Any:
     expr = measures.get(measure_name)
     if not expr:
         raise ValueError(f"Unknown measure: {measure_name}")
-
-    if measure_name == "Total Settlements Minor":
-        return sum(s["amount_minor"] for s in settlements)
-    elif measure_name == "Total Fees Minor":
-        return sum(s["fee_minor"] for s in settlements)
-    elif measure_name == "Settled Amount Minor":
-        return sum(s["amount_minor"] for s in settlements if not s["is_censored"])
-    elif measure_name == "Censored Open Amount Minor":
-        return sum(s["amount_minor"] for s in settlements if s["is_censored"])
-    elif measure_name == "Total Postings Minor":
-        return sum(p["amount_minor"] for p in postings)
-    elif measure_name == "Net Settlement Minor":
-        tot_s = evaluate_dax_measure("Total Settlements Minor", measures, settlements, postings)
-        tot_f = evaluate_dax_measure("Total Fees Minor", measures, settlements, postings)
-        return tot_s - tot_f
-    elif measure_name == "Settlement Success Rate":
-        settled_cnt = sum(1 for s in settlements if not s["is_censored"])
-        total_cnt = len(settlements)
-        if total_cnt == 0:
-            return Decimal("0")
-        return (Decimal(settled_cnt) / Decimal(total_cnt)).quantize(Decimal("0.000001"))
-    elif measure_name == "Blended Fee Rate":
-        tot_f = evaluate_dax_measure("Total Fees Minor", measures, settlements, postings)
-        tot_s = evaluate_dax_measure("Total Settlements Minor", measures, settlements, postings)
-        if tot_s == 0:
-            return Decimal("0")
-        return (Decimal(tot_f) / Decimal(tot_s)).quantize(Decimal("0.000001"))
-    else:
-        if expr.startswith("SUM(") and expr.endswith(")"):
-            inner = expr[4:-1]
-            if "fact_settlements[amount_minor]" in inner:
-                return sum(s["amount_minor"] for s in settlements)
-            elif "fact_settlements[fee_minor]" in inner:
-                return sum(s["fee_minor"] for s in settlements)
-            elif "fact_journal_postings[amount_minor]" in inner:
-                return sum(p["amount_minor"] for p in postings)
-        raise ValueError(f"Unsupported DAX measure expression for evaluation: {measure_name} = {expr}")
+    ast_node = _DaxParser(_tokenize_dax(expr)).parse()
+    tables = {
+        "fact_settlements": settlements,
+        "fact_journal_postings": postings,
+    }
+    return _eval_dax_ast(ast_node, tables, measures, frozenset({measure_name}))
 
 
 def verify_4_way_kpi_parity(bi_dir: Path) -> None:

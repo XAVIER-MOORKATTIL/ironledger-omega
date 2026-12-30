@@ -58,6 +58,18 @@ class RuleEvaluator(ast.NodeVisitor):
         left = self.eval_node(node.left)
         right = self.eval_node(node.right)
         op = ALLOWED_OPS[type(node.op)]
+        if isinstance(node.op, ast.Mult) and (
+            isinstance(left, (str, bytes, list, tuple))
+            or isinstance(right, (str, bytes, list, tuple))
+        ):
+            raise ValueError("Sequence multiplication not allowed")
+        if (
+            isinstance(node.op, ast.Add)
+            and isinstance(left, (str, bytes))
+            and isinstance(right, (str, bytes))
+            and len(left) + len(right) > 4096
+        ):
+            raise ValueError("String result too large")
         self.result = op(left, right)
 
     def visit_Compare(self, node):
@@ -88,9 +100,11 @@ class RuleEvaluator(ast.NodeVisitor):
         return self.result
 
 def evaluate_rule(rule_str: str, context: dict[str, Any]) -> bool:
+    if not isinstance(rule_str, str) or len(rule_str) > 4096:
+        raise ValueError("Invalid rule")
     try:
         tree = ast.parse(rule_str, mode="eval")
         evaluator = RuleEvaluator(context)
         return bool(evaluator.eval_node(tree.body))
-    except (ValueError, TypeError, SyntaxError, KeyError):
+    except (ValueError, TypeError, SyntaxError, KeyError, ZeroDivisionError, OverflowError, RecursionError):
         raise ValueError("Invalid rule")

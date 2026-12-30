@@ -6,28 +6,35 @@ from typing import Any
 
 
 class BloomFilter:
-    """Compact low-RAM Bloom Filter using pure integer bit arrays."""
+    """Compact low-RAM Bloom Filter backed by an in-place bytearray bitset."""
     def __init__(self, size_bits: int = 65536, num_hashes: int = 4) -> None:
-        self.size_bits = size_bits
-        self.num_hashes = num_hashes
-        self.bit_array = 0  # Large integer bitmask
+        self.size_bits = max(1, int(size_bits))
+        self.num_hashes = max(1, int(num_hashes))
+        self.bit_array = bytearray((self.size_bits + 7) // 8)
+
+    @classmethod
+    def for_capacity(cls, expected_items: int, min_bits: int = 65536, max_bits: int = 67_108_864) -> BloomFilter:
+        # 12 bits/item with 7 hashes yields ~0.33% peak false-positive rate using pure integer sizing.
+        target = max(expected_items, 1) * 12
+        size_bits = max(min_bits, min(target, max_bits))
+        return cls(size_bits=size_bits, num_hashes=7)
 
     def _hashes(self, item: str) -> list[int]:
-        res = []
-        h1 = int(hashlib.sha256(item.encode("utf-8")).hexdigest(), 16)
-        h2 = int(hashlib.md5(item.encode("utf-8")).hexdigest(), 16)
-        for i in range(self.num_hashes):
-            val = (h1 + i * h2) % self.size_bits
-            res.append(val)
-        return res
+        digest = hashlib.blake2b(item.encode("utf-8"), digest_size=16).digest()
+        h1 = int.from_bytes(digest[:8], "little")
+        h2 = int.from_bytes(digest[8:], "little") | 1
+        m = self.size_bits
+        return [(h1 + i * h2) % m for i in range(self.num_hashes)]
 
     def add(self, item: str) -> None:
+        bits = self.bit_array
         for h in self._hashes(item):
-            self.bit_array |= (1 << h)
+            bits[h >> 3] |= 1 << (h & 7)
 
     def __contains__(self, item: str) -> bool:
+        bits = self.bit_array
         for h in self._hashes(item):
-            if not (self.bit_array & (1 << h)):
+            if not (bits[h >> 3] & (1 << (h & 7))):
                 return False
         return True
 
@@ -39,22 +46,19 @@ class CountMinSketch:
         self.depth = depth
         self.table = [[0] * width for _ in range(depth)]
 
-    def _hash(self, item: str, seed: int) -> int:
-        raw = f"{seed}:{item}"
-        h = int(hashlib.sha256(raw.encode("utf-8")).hexdigest(), 16)
-        return h % self.width
+    def _indices(self, item: str) -> list[int]:
+        digest = hashlib.blake2b(item.encode("utf-8"), digest_size=16).digest()
+        h1 = int.from_bytes(digest[:8], "little")
+        h2 = int.from_bytes(digest[8:], "little") | 1
+        w = self.width
+        return [(h1 + d * h2) % w for d in range(self.depth)]
 
     def add(self, item: str, count: int = 1) -> None:
-        for d in range(self.depth):
-            w = self._hash(item, d)
+        for d, w in enumerate(self._indices(item)):
             self.table[d][w] += count
 
     def estimate(self, item: str) -> int:
-        res = []
-        for d in range(self.depth):
-            w = self._hash(item, d)
-            res.append(self.table[d][w])
-        return min(res)
+        return min(self.table[d][w] for d, w in enumerate(self._indices(item)))
 
 
 class HyperLogLog:
@@ -80,7 +84,7 @@ class HyperLogLog:
         x = self._hash(item)
         j = x & (self.m - 1)
         w = x >> self.p
-        # count leading zeros + 1
+        # count trailing zeros + 1 (equivalent geometric distribution on uniform hash)
         lz = 1
         while w > 0 and not (w & 1):
             lz += 1
@@ -98,7 +102,7 @@ def pre_screen_utr_duplicates(utr_list: list[str]) -> dict[str, Any]:
     """Pre-screens high-volume UTR duplicates using BloomFilter & streaming analytics.
     Contract reminder: Final drops require exact DB confirmation (zero false-positive money loss).
     """
-    bf = BloomFilter()
+    bf = BloomFilter.for_capacity(len(utr_list))
     cms = CountMinSketch()
     candidate_duplicates: list[str] = []
 

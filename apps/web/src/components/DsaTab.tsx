@@ -97,7 +97,7 @@ export default function DsaTab() {
               Root Hash:
               <input type="text" value={merkleVerifyRoot} onChange={(e) => setMerkleVerifyRoot(e.target.value)} />
             </label>
-            <div style={{ alignSelf: 'flex-end' }}>
+            <div className="align-self-end">
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => void handleVerifyProof()}>
                 Verify Proof
               </button>
