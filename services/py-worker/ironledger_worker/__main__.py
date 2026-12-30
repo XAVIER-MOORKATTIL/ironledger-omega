@@ -16,13 +16,20 @@ from .money import WorkerInputError
 MAX_STDIN_BYTES = 4_194_304
 
 
-def get_mem() -> tuple[str | None, str | None]:
+def _parse_proc_kb(lines: list[str], key: str) -> int | None:
+    prefix = f"{key}:"
+    raw = next((ln.split(":", 1)[1].strip() for ln in lines if ln.startswith(prefix)), None)
+    if not raw:
+        return None
+    parts = raw.split()
+    return int(parts[0]) if parts and parts[0].isdigit() else None
+
+
+def get_mem() -> tuple[int | None, int | None]:
     try:
         with open("/proc/self/status", "r", encoding="utf-8") as f:
             lines = f.readlines()
-            vm_rss = next((ln.split(":", 1)[1].strip() for ln in lines if ln.startswith("VmRSS")), None)
-            vm_hwm = next((ln.split(":", 1)[1].strip() for ln in lines if ln.startswith("VmHWM")), None)
-            return vm_rss, vm_hwm
+            return _parse_proc_kb(lines, "VmRSS"), _parse_proc_kb(lines, "VmHWM")
     except OSError:
         return None, None
 
