@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useState } from 'react';
 import { dispatchOutbox, errorMessage, listAudit, listOutbox, verifyAudit } from '../api';
 import { formatDateTime, shortHash } from '../money';
 import type { AuditEvent, AuditVerifyResult, OutboxEvent, UserRole } from '../types';
+import VirtualizedGrid from './VirtualizedGrid';
 
 interface AuditTabProps {
   role: UserRole;
@@ -224,6 +225,8 @@ export default function AuditTab({ role }: AuditTabProps) {
           </table>
         </div>
       </section>
+
+      <VirtualizedGrid />
     </div>
   );
 }

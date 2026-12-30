@@ -31,7 +31,7 @@ export class ApiClientError extends Error {
   }
 }
 
-async function requestJson<T>(path: string, options: RequestInit = {}): Promise<T> {
+export async function sendJson<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers);
   if (options.body !== undefined && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
@@ -57,6 +57,10 @@ async function requestJson<T>(path: string, options: RequestInit = {}): Promise<
     throw new ApiClientError(res.status, code, detail);
   }
   return parsed as T;
+}
+
+export async function requestJson<T>(path: string, options: RequestInit = {}): Promise<T> {
+  return sendJson<T>(path, options);
 }
 
 export async function getHealth(): Promise<HealthzResponse> {

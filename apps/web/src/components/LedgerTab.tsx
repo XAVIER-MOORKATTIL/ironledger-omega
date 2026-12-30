@@ -11,6 +11,8 @@ import {
 } from '../api';
 import { currencyExponent, formatDateTime, formatMinor, parseMajorToMinor, parseMinorExact, shortHash, todayIso } from '../money';
 import type { Account, AccountType, JournalEntry, JournalStatus, Period, PeriodStatus, UserRole } from '../types';
+import OfflineQueuePanel from './OfflineQueuePanel';
+import { enqueueDraft } from '../lib/offlineQueue';
 
 interface DraftLine {
   key: string;
@@ -237,12 +239,53 @@ export default function LedgerTab({ role, periods, accounts, onDataChanged }: Le
     return { parsedLines, parseErrors, currencyChecks, ready };
   }, [draftLines, accountMap, entryMode]);
 
+  const getDraftPayload = useCallback(() => {
+    if (!draftPreview.ready) return null;
+    const key = idempotencyKey.trim() || makeUuid();
+    return {
+      path: '/api/journals',
+      body: JSON.stringify({
+        entryDate,
+        description: entryDesc.trim(),
+        idempotencyKey: key,
+        lines: draftPreview.parsedLines,
+      }),
+      description: entryDesc.trim() || `Journal entry ${entryDate}`,
+      idempotencyKey: key,
+    };
+  }, [draftPreview, entryDate, entryDesc, idempotencyKey]);
+
   const handlePostJournal = async (e: FormEvent) => {
     e.preventDefault();
     setPostMsg(null);
     if (!draftPreview.ready) {
       setPostMsg({ kind: 'err', text: draftPreview.parseErrors[0] ?? 'Entry must balance to zero per currency.' });
       return;
+    }
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      try {
+        const payload = getDraftPayload();
+        if (!payload) {
+          setPostMsg({ kind: 'err', text: 'Complete valid balanced entry before saving.' });
+          return;
+        }
+        await enqueueDraft({
+          id: crypto.randomUUID(),
+          method: 'POST',
+          path: payload.path,
+          body: payload.body,
+          idempotencyKey: payload.idempotencyKey,
+          description: payload.description,
+        });
+        setPostMsg({ kind: 'ok', text: 'Browser is offline. Draft auto-queued to IndexedDB offline queue.' });
+        setEntryDesc('');
+        setIdempotencyKey(makeUuid());
+        setDraftLines(makeEmptyLines(accounts));
+        return;
+      } catch (err) {
+        setPostMsg({ kind: 'err', text: errorMessage(err) });
+        return;
+      }
     }
     setPosting(true);
     try {
@@ -724,6 +767,16 @@ export default function LedgerTab({ role, periods, accounts, onDataChanged }: Le
           </div>
         )}
       </section>
+
+      <OfflineQueuePanel
+        getDraftPayload={getDraftPayload}
+        onDraftQueued={() => {
+          setEntryDesc('');
+          setIdempotencyKey(makeUuid());
+          setDraftLines(makeEmptyLines(accounts));
+        }}
+        onReplayed={() => { void loadJournals(); onDataChanged(); }}
+      />
     </div>
   );
 }

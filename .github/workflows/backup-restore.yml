@@ -1,0 +1,211 @@
+name: Backup & Restore Drill
+
+on:
+  push:
+    paths: ['db/**', 'tools/backup_restore_drill.sh', '.github/workflows/backup-restore.yml']
+  pull_request:
+    paths: ['db/**', 'tools/backup_restore_drill.sh', '.github/workflows/backup-restore.yml']
+  schedule:
+    - cron: '0 3 * * 0'
+  workflow_dispatch:
+
+jobs:
+  drill:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: password
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      mongodb:
+        image: mongo:7.0
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping:1}).ok'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install API Dependencies & Backup Tools
+        run: |
+          (cd apps/api && npm ci --no-audit --no-fund)
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends age ca-certificates curl lsb-release
+          if ! apt-cache show postgresql-client-17 >/dev/null 2>&1; then
+            sudo install -d /usr/share/postgresql-common/pgdg
+            sudo curl -fsSLo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+            cat <<EOF | sudo tee /etc/apt/sources.list.d/pgdg.sources >/dev/null
+          Types: deb
+          URIs: https://apt.postgresql.org/pub/repos/apt
+          Suites: $(lsb_release -cs)-pgdg
+          Components: main
+          Architectures: $(dpkg --print-architecture)
+          Signed-By: /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+          EOF
+            sudo apt-get update
+          fi
+          sudo apt-get install -y --no-install-recommends postgresql-client-17
+          pg_dump --version | grep -q " 17\."
+
+      - name: Install Mongo Database Tools
+        uses: brianlund/setup-mongodb-database-tools@v1
+        with:
+          version: latest
+
+      - name: Seed & Run Encrypted Scratch-Restore Drill
+        env:
+          SOURCE_PG_URL: postgres://postgres:password@127.0.0.1:5432/ironledger_source?sslmode=disable
+          SCRATCH_PG_URL: postgres://postgres:password@127.0.0.1:5432/ironledger_scratch?sslmode=disable
+          SOURCE_MONGO_URI: mongodb://127.0.0.1:27017
+          SCRATCH_MONGO_URI: mongodb://127.0.0.1:27017
+          SOURCE_MONGO_DB: ironledger_source
+          SCRATCH_MONGO_DB: ironledger_scratch
+          REQUIRE_NONEMPTY: '1'
+        run: |
+          psql -v ON_ERROR_STOP=1 "postgres://postgres:password@127.0.0.1:5432/postgres?sslmode=disable" -c "CREATE DATABASE ironledger_source;" -c "CREATE DATABASE ironledger_scratch;"
+          DATABASE_URL="$SOURCE_PG_URL" MIGRATION_DATABASE_URL="$SOURCE_PG_URL" node db/postgres/migrate.mjs
+          psql -v ON_ERROR_STOP=1 "$SOURCE_PG_URL" <<'SQL'
+          BEGIN;
+          INSERT INTO tenants (id, slug, name)
+          VALUES ('00000000-0000-0000-0000-000000000001', 'acme', 'Acme Corp')
+          ON CONFLICT DO NOTHING;
+
+          INSERT INTO accounts (id, tenant_id, code, name, account_type, currency, is_active)
+          VALUES
+            ('00000000-0000-0000-0000-000000000010', '00000000-0000-0000-0000-000000000001', '1000', 'Cash', 'asset', 'USD', true),
+            ('00000000-0000-0000-0000-000000000020', '00000000-0000-0000-0000-000000000001', '3000', 'Owner Equity', 'equity', 'USD', true)
+          ON CONFLICT DO NOTHING;
+
+          INSERT INTO fiscal_periods (id, tenant_id, period_range, status)
+          VALUES ('00000000-0000-0000-0000-000000000100', '00000000-0000-0000-0000-000000000001', '[2026-01-01,2027-01-01)'::daterange, 'open')
+          ON CONFLICT DO NOTHING;
+
+          INSERT INTO journal_entries (id, tenant_id, entry_date, description, idempotency_key, status, created_by)
+          VALUES ('00000000-0000-0000-0000-000000001000', '00000000-0000-0000-0000-000000000001', '2026-01-15', 'Initial capital', 'seed-init-0001', 'posted', 'owner@test')
+          ON CONFLICT DO NOTHING;
+
+          INSERT INTO journal_lines (id, tenant_id, entry_id, account_id, currency, amount_minor)
+          VALUES
+            ('00000000-0000-0000-0000-000000002001', '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000001000', '00000000-0000-0000-0000-000000000010', 'USD', 100000),
+            ('00000000-0000-0000-0000-000000002002', '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000001000', '00000000-0000-0000-0000-000000000020', 'USD', -100000)
+          ON CONFLICT DO NOTHING;
+
+          INSERT INTO outbox_events (id, tenant_id, aggregate_type, aggregate_id, event_type, payload)
+          VALUES ('00000000-0000-0000-0000-000000003001', '00000000-0000-0000-0000-000000000001', 'journal_entry', '00000000-0000-0000-0000-000000001000', 'journal.posted', '{"entryId":"00000000-0000-0000-0000-000000001000"}'::jsonb)
+          ON CONFLICT DO NOTHING;
+
+          INSERT INTO audit_events (tenant_id, actor, action, entity_type, entity_id, payload)
+          VALUES ('00000000-0000-0000-0000-000000000001', 'owner@test', 'CREATE', 'tenant', '00000000-0000-0000-0000-000000000001', '{}'::jsonb);
+          COMMIT;
+          SQL
+          node -e '
+            const path = require("path");
+            const { createRequire } = require("module");
+            const apiRequire = createRequire(path.resolve("apps/api/package.json"));
+            const { MongoClient } = apiRequire("mongodb");
+            (async () => {
+              const client = new MongoClient(process.env.SOURCE_MONGO_URI);
+              try {
+                await client.connect();
+                await client.db(process.env.SOURCE_MONGO_DB).collection("raw_intakes").insertOne({
+                  tenant_id: "00000000-0000-0000-0000-000000000001",
+                  intake_id: "intake-test-1",
+                  source_kind: "csv",
+                  sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  byte_size: 1234,
+                  status: "completed",
+                  created_at: new Date(),
+                  expires_at: new Date(Date.now() + 86400000)
+                });
+              } finally {
+                await client.close();
+              }
+            })().catch((e) => { console.error(e.message || e); process.exit(1); });
+          '
+          bash -n tools/backup_restore_drill.sh
+          chmod +x tools/backup_restore_drill.sh
+          ./tools/backup_restore_drill.sh --mode drill
+
+  live-backup:
+    needs: drill
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check Backup Secrets
+        id: secrets
+        env:
+          AGE_RECIPIENT: ${{ secrets.AGE_RECIPIENT }}
+          MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
+          MONGO_URI: ${{ secrets.MONGO_URI }}
+        run: |
+          if [[ -n "$AGE_RECIPIENT" && -n "$MIGRATION_DATABASE_URL" && -n "$MONGO_URI" ]]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "Backup secrets not configured; skipping live backup."
+          fi
+
+      - name: Install Backup Tools
+        if: steps.secrets.outputs.configured == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends age ca-certificates curl lsb-release
+          if ! apt-cache show postgresql-client-17 >/dev/null 2>&1; then
+            sudo install -d /usr/share/postgresql-common/pgdg
+            sudo curl -fsSLo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+            cat <<EOF | sudo tee /etc/apt/sources.list.d/pgdg.sources >/dev/null
+          Types: deb
+          URIs: https://apt.postgresql.org/pub/repos/apt
+          Suites: $(lsb_release -cs)-pgdg
+          Components: main
+          Architectures: $(dpkg --print-architecture)
+          Signed-By: /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+          EOF
+            sudo apt-get update
+          fi
+          sudo apt-get install -y --no-install-recommends postgresql-client-17
+          pg_dump --version | grep -q " 17\."
+
+      - name: Install Mongo Database Tools
+        if: steps.secrets.outputs.configured == 'true'
+        uses: brianlund/setup-mongodb-database-tools@v1
+        with:
+          version: latest
+
+      - name: Run Encrypted Backup
+        if: steps.secrets.outputs.configured == 'true'
+        env:
+          AGE_RECIPIENT: ${{ secrets.AGE_RECIPIENT }}
+          MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
+          MONGO_URI: ${{ secrets.MONGO_URI }}
+          SOURCE_MONGO_DB: ${{ secrets.SOURCE_MONGO_DB }}
+          OUT_DIR: backup_out
+        run: |
+          bash -n tools/backup_restore_drill.sh
+          chmod +x tools/backup_restore_drill.sh
+          ./tools/backup_restore_drill.sh --mode backup
+
+      - name: Upload Encrypted Backup
+        if: steps.secrets.outputs.configured == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ironledger-encrypted-backup
+          path: backup_out/*
+          retention-days: 7

@@ -756,6 +756,51 @@ input:focus, select:focus, textarea:focus {
 .swatch-observed { background: #0f766e; }
 
 @media (max-width: 960px) {
+
+/* Virtualized Grid */
+.virtual-viewport {
+  height: 432px;
+  overflow-y: auto;
+  position: relative;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.virtual-spacer {
+  position: relative;
+  width: 100%;
+}
+
+.virtual-window {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+}
+
+.virtual-row {
+  display: flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 12px;
+  border-bottom: 1px solid #edf1f7;
+  gap: 12px;
+  background: var(--surface);
+}
+
+.virtual-row:nth-child(even) {
+  background: var(--surface-alt);
+}
+
+.v-col-seq { width: 70px; min-width: 70px; }
+.v-col-action { width: 130px; min-width: 130px; }
+.v-col-actor { width: 200px; min-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v-col-entity { width: 140px; min-width: 140px; }
+.v-col-amount { width: 140px; min-width: 140px; }
+.v-col-time { width: 180px; min-width: 180px; }
+
+
   .card-grid-4,
   .two-col-grid,
   .form-row-3,
