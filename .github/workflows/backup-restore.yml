@@ -152,6 +152,29 @@ jobs:
               }
             })().catch((e) => { console.error(e.message || e); process.exit(1); });
           '
+          ln -sfn "$PWD/apps/api/node_modules" db/mongo/node_modules
+          rc=0; MONGODB_URI="$SOURCE_MONGO_URI" MONGODB_DB_NAME="$SOURCE_MONGO_DB" node db/mongo/setup.mjs || rc=1
+          rm -f db/mongo/node_modules
+          test "$rc" -eq 0
+          node -e '
+            const path = require("path");
+            const { createRequire } = require("module");
+            const { MongoClient } = createRequire(path.resolve("apps/api/package.json"))("mongodb");
+            (async () => {
+              const client = new MongoClient(process.env.SOURCE_MONGO_URI);
+              try {
+                await client.connect();
+                const db = client.db(process.env.SOURCE_MONGO_DB);
+                let badRaw = 0; try { await db.collection("raw_intakes").insertOne({ tenant_id: "x", source_kind: "exe" }); } catch (e) { badRaw = e.code; }
+                if (badRaw !== 121) throw new Error("raw_intakes validator failed: " + badRaw);
+                let badWh = 0; try { await db.collection("webhook_delivery_logs").insertOne({ tenant_id: "x", attempt: 0 }); } catch (e) { badWh = e.code; }
+                if (badWh !== 121) throw new Error("webhook_delivery_logs validator failed: " + badWh);
+                await db.collection("webhook_delivery_logs").insertOne({ tenant_id: "00000000-0000-0000-0000-000000000001", delivery_id: "deliv-probe-1", event_id: "evt-probe-1", attempt: 1, http_status: 200, duration_ms: 42, error_code: null, created_at: new Date(), expires_at: new Date(Date.now() + 86400000) });
+                await db.collection("webhook_delivery_logs").deleteOne({ delivery_id: "deliv-probe-1" });
+                console.log("Mongo strict validators verified (121 on invalid docs).");
+              } finally { await client.close(); }
+            })().catch((e) => { console.error(e.message || e); process.exit(1); });
+          '
           bash -n tools/backup_restore_drill.sh
           chmod +x tools/backup_restore_drill.sh
           ./tools/backup_restore_drill.sh --mode drill
