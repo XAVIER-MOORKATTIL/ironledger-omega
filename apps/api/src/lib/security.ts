@@ -41,12 +41,12 @@ export function hashToken(token: string): string {
 }
 
 function getCookieOptions() {
-  const isProd = process.env.NODE_ENV === 'production' || Boolean(process.env.APP_ORIGIN?.startsWith('https://'));
+  const isProdOrHttps = process.env.NODE_ENV === 'production' || process.env.APP_ORIGIN?.startsWith('https://');
   return {
     httpOnly: true,
     sameSite: 'strict' as const,
     path: '/',
-    secure: isProd,
+    secure: !!isProdOrHttps,
   };
 }
 

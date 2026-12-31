@@ -125,7 +125,7 @@ app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
 
 const server = app.listen(port, '0.0.0.0', () => {
   log('info', `Server running on port ${port}`);
-  startOutboxScheduler(); if (isMongoConfigured()) { void getLedgerEventsCollection().catch((err) => { const e = err && typeof err === 'object' ? (err as { name?: unknown; code?: unknown; codeName?: unknown }) : null; log('error', 'mongo_init_deferred', { name: typeof e?.name === 'string' ? e.name : 'unknown', code: e?.code !== undefined ? String(e.code) : undefined, codeName: typeof e?.codeName === 'string' ? e.codeName : undefined }); }); }
+  startOutboxScheduler(); if (isMongoConfigured()) { void getLedgerEventsCollection().catch((err) => { const e = err && typeof err === 'object' ? (err as { name?: unknown; code?: unknown; codeName?: unknown; message?: unknown }) : null; log('error', 'mongo_init_deferred', { name: typeof e?.name === 'string' ? e.name : 'unknown', code: e?.code !== undefined ? String(e.code) : undefined, codeName: typeof e?.codeName === 'string' ? e.codeName : undefined, msg: typeof e?.message === 'string' ? e.message.replace(/\S+:\/\/\S+/gi, '[REDACTED]').slice(0, 200) : undefined }); }); }
 });
 
 let shuttingDown = false;

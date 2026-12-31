@@ -20,6 +20,10 @@ async function setup() {
       {
         name: 'webhook_delivery_logs',
         validator: { $jsonSchema: { bsonType: "object", required: ["tenant_id", "delivery_id", "event_id", "attempt", "created_at", "expires_at"], properties: { tenant_id: { bsonType: "string" }, delivery_id: { bsonType: "string" }, event_id: { bsonType: "string" }, attempt: { bsonType: "int", minimum: 1 }, http_status: { bsonType: ["int", "null"] }, duration_ms: { bsonType: "int", minimum: 0 }, error_code: { bsonType: ["string", "null"] }, created_at: { bsonType: "date" }, expires_at: { bsonType: "date" } } } }
+      },
+      {
+        name: 'ledger_events',
+        validator: { $jsonSchema: { bsonType: 'object', additionalProperties: false, required: ['_id', 'tenantId', 'aggregateType', 'aggregateId', 'eventType', 'payload', 'createdAt', 'dispatchedAt'], properties: { _id: { bsonType: 'string', minLength: 1 }, tenantId: { bsonType: 'string', minLength: 1 }, aggregateType: { bsonType: 'string', minLength: 1 }, aggregateId: { bsonType: 'string', minLength: 1 }, eventType: { bsonType: 'string', minLength: 1 }, payload: { bsonType: 'object' }, createdAt: { bsonType: 'date' }, dispatchedAt: { bsonType: 'date' } } } }
       }
     ];
 
@@ -41,6 +45,11 @@ async function setup() {
     await webhookLogs.createIndex({ expires_at: 1 }, { expireAfterSeconds: 0, name: 'ttl_webhook_logs_expires_at' });
     await webhookLogs.createIndex({ tenant_id: 1, delivery_id: 1 }, { unique: true, name: 'ux_webhook_logs_tenant_delivery' });
     await webhookLogs.createIndex({ tenant_id: 1, event_id: 1, attempt: 1 }, { name: 'ix_webhook_logs_tenant_event_attempt' });
+
+    const ledgerEvents = db.collection('ledger_events');
+    await ledgerEvents.createIndex({ tenantId: 1, createdAt: -1 }, { name: 'idx_tenant_created_at' });
+    await ledgerEvents.createIndex({ aggregateType: 1, aggregateId: 1, createdAt: -1 }, { name: 'idx_aggregate_lookup' });
+    await ledgerEvents.createIndex({ dispatchedAt: 1 }, { expireAfterSeconds: 7776000, name: 'idx_ttl_dispatched_at' });
 
     console.log("MongoDB setup complete.");
 

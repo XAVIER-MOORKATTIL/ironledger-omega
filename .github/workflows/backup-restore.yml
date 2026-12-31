@@ -147,6 +147,9 @@ jobs:
                   createdAt: new Date(),
                   dispatchedAt: new Date()
                 });
+                // Probe validator failure for ledger_events
+                let badLedger = 0; try { await client.db(process.env.SOURCE_MONGO_DB).collection("ledger_events").insertOne({ _id: "bad" }); } catch (e) { badLedger = e.code; }
+                if (badLedger !== 121) throw new Error("ledger_events validator failed: " + badLedger);
               } finally {
                 await client.close();
               }
