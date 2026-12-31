@@ -204,7 +204,12 @@ jobs:
         run: |
           set -euo pipefail
           node db/postgres/provision_app_role.mjs
-          APP_URL="$(grep '^DATABASE_URL=' .env | cut -d= -f2- | sed 's/sslmode=verify-full/sslmode=disable/')"
+          RAW_URL="$(grep '^DATABASE_URL=' .env | cut -d= -f2-)"
+          test -n "$RAW_URL"
+          echo "::add-mask::$RAW_URL"
+          APP_USERINFO="$(node -e "const u=new URL(process.argv[1]);if(u.hostname!=='127.0.0.1'||(u.port&&u.port!=='5432')||u.pathname!=='/ironledger'||!u.username||!u.password)throw new Error('unexpected_db_target');console.log(u.username+':'+u.password)" "$RAW_URL")"
+          echo "::add-mask::$APP_USERINFO"
+          APP_URL="postgresql://${APP_USERINFO}@127.0.0.1:5432/ironledger?sslmode=disable"
           test -n "$APP_URL"
           echo "::add-mask::$APP_URL"
           rm -f .env

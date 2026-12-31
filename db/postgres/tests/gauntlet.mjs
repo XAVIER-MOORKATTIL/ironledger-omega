@@ -143,7 +143,7 @@ async function runExplainCheck(pool, tenantId, label, targetTable, sql, params) 
     const plan = doc[0].Plan;
     const totalBlocks = (plan['Shared Hit Blocks'] ?? 0) + (plan['Shared Read Blocks'] ?? 0);
     const seqScans = findSeqScans(plan, targetTable);
-    assert.equal(seqScans.length, 0, `${label}: unexpected Seq Scan on ${targetTable}`);
+    assert.equal(seqScans.length, 0, `${label}: unexpected Seq Scan on ${targetTable} plan=${JSON.stringify(plan)}`);
     assert.ok(execMs < 250, `${label}: execution time ${execMs}ms >= 250ms`);
     assert.ok(totalBlocks <= 2000, `${label}: buffer blocks ${totalBlocks} > 2000`);
     console.log(JSON.stringify({ check: label, nodeType: plan['Node Type'], execMs, totalBlocks, status: 'PASS' }));
@@ -432,17 +432,19 @@ async function main() {
          FROM generate_series(1, 2000) AS g`,
         [tenantA],
       );
-      for (let i = 0; i < 200; i += 1) {
-        const eid = crypto.randomUUID();
-        await seedOut.query(
-          'INSERT INTO journal_entries (id, tenant_id, entry_date, description, idempotency_key, created_by) VALUES ($1, $2, $3, $4, $5, $6)',
-          [eid, tenantA, '2026-06-20', `Seed ${i}`, `seed-idem-${i}`, 'gauntlet'],
-        );
-        await seedOut.query(
-          'INSERT INTO journal_lines (tenant_id, entry_id, account_id, currency, amount_minor) VALUES ($1, $2, $3, $4, 500), ($1, $2, $5, $4, -500)',
-          [tenantA, eid, acctA, 'INR', acctB],
-        );
-      }
+      await seedOut.query(
+        `WITH ins_entries AS (
+           INSERT INTO journal_entries (id, tenant_id, entry_date, description, idempotency_key, created_by)
+           SELECT gen_random_uuid(), $1, DATE '2026-06-20', 'Seed ' || g, 'seed-idem-' || g, 'gauntlet'
+           FROM generate_series(1, 2500) AS g
+           RETURNING id, tenant_id
+         )
+         INSERT INTO journal_lines (tenant_id, entry_id, account_id, currency, amount_minor)
+         SELECT e.tenant_id, e.id, v.account_id, 'INR', v.amt
+         FROM ins_entries e
+         CROSS JOIN (VALUES ($2::uuid, 500::bigint), ($3::uuid, -500::bigint)) AS v(account_id, amt)`,
+        [tenantA, acctA, acctB],
+      );
       await seedOut.query('COMMIT');
 
       await seedOut.query('BEGIN');
