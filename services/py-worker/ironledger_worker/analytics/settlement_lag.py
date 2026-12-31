@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime
+from collections import Counter
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
@@ -68,15 +69,23 @@ def predict_settlement_lag(invoices: list[dict[str, Any]], cutoff_ts: str) -> di
     t2_ratio = (Decimal(t2_count) / Decimal(total_settled)) if total_settled > 0 else Decimal("0")
     censored_ratio = (Decimal(censored_count) / Decimal(total_invoices)) if total_invoices > 0 else Decimal("0")
 
-    all_times = sorted(list(set(t for t, _ in km_events)))
+    event_counts: Counter[int] = Counter()
+    censored_counts: Counter[int] = Counter()
+    for dur, ev in km_events:
+        if ev:
+            event_counts[dur] += 1
+        else:
+            censored_counts[dur] += 1
+
+    all_times = sorted(set(event_counts) | set(censored_counts))
     kaplan_slider = []
     current_survival = Decimal("1")
     median_survival_days = None
+    at_risk = len(km_events)
 
     for t in all_times:
-        at_risk = sum(1 for dur, _ in km_events if dur >= t)
-        events = sum(1 for dur, ev in km_events if dur == t and ev)
-        censored = sum(1 for dur, ev in km_events if dur == t and not ev)
+        events = event_counts[t]
+        censored = censored_counts[t]
 
         if at_risk > 0:
             prob_surviving_t = Decimal(1) - (Decimal(events) / Decimal(at_risk))
@@ -92,6 +101,8 @@ def predict_settlement_lag(invoices: list[dict[str, Any]], cutoff_ts: str) -> di
 
         if median_survival_days is None and current_survival <= Decimal("0.5"):
             median_survival_days = t
+
+        at_risk -= events + censored
 
     return {
         "totalInvoices": total_invoices,

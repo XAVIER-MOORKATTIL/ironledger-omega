@@ -238,13 +238,18 @@ def _validate_utr(val: str, row: int, col: int) -> str | None:
     return None
 
 def _is_ambiguous_date(val: str) -> bool:
-    # Basic check for DD/MM/YYYY vs MM/DD/YYYY ambiguity
-    # e.g., 05/06/2026
-    parts = val.split('/')
+    # DD/MM/YYYY vs MM/DD/YYYY (or DD-MM-YYYY) ambiguity: both <= 12 and distinct, 4-digit year last.
+    s = val.strip()
+    sep = '/' if '/' in s else ('-' if '-' in s else '')
+    if not sep:
+        return False
+    parts = s.split(sep)
     if len(parts) == 3:
         d, m, y = parts[0], parts[1], parts[2]
-        if d.isdigit() and m.isdigit() and int(d) <= 12 and int(m) <= 12:
-            return True
+        if d.isdigit() and m.isdigit() and y.isdigit() and len(y) == 4:
+            di, mi = int(d), int(m)
+            if 1 <= di <= 12 and 1 <= mi <= 12 and di != mi:
+                return True
     return False
 
 def _extract_merged_cells(sheet_root: ET.Element) -> list[tuple[int, int, int, int]]:

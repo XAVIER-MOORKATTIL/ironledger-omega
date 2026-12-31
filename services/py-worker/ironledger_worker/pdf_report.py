@@ -5,7 +5,6 @@ from fpdf.enums import XPos, YPos
 import datetime
 from decimal import Decimal
 import hashlib
-import os
 import sys
 
 class ForensicCertificate(FPDF):
@@ -19,20 +18,30 @@ class ForensicCertificate(FPDF):
         self.set_subject(f"sha256:{sha256}")
         self.set_keywords(sha256)
         
-        # Fallback fonts
-        fonts = []
+        # Fallback fonts (vector TTF/TTC only; NotoColorEmoji bitmap tables gated until verified in CI)
+        fonts: list[str] = []
         if sys.platform == "win32":
             fonts = [r"C:\Windows\Fonts\seguiemj.ttf", r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\msgothic.ttc"]
         else:
-            # Simple glob for Linux CJK
             import glob
-            fonts = glob.glob("/usr/share/fonts/opentype/noto/NotoSansCJK-*.ttc")
-            
-        available_fonts = [f for f in fonts if os.path.exists(f)]
-        for i, f in enumerate(available_fonts):
-            self.add_font(f"fallback_{i}", "", f)
-        
-        self.set_fallback_fonts([f"fallback_{i}" for i in range(len(available_fonts))])
+            fonts.extend(sorted(glob.glob("/usr/share/fonts/**/NotoSansDevanagari-Regular.ttf", recursive=True))[:1])
+            fonts.extend(sorted(glob.glob("/usr/share/fonts/**/NotoSansSymbols2-Regular.ttf", recursive=True))[:1])
+            fonts.extend(sorted(glob.glob("/usr/share/fonts/**/NotoSansSymbols-Regular.ttf", recursive=True))[:1])
+            cjk_reg = sorted(glob.glob("/usr/share/fonts/opentype/noto/NotoSansCJK-*Regular*.ttc"))
+            fonts.extend((cjk_reg or sorted(glob.glob("/usr/share/fonts/opentype/noto/NotoSansCJK-*.ttc")))[:1])
+
+        registered: list[str] = []
+        for i, f in enumerate(fonts):
+            if not os.path.exists(f):
+                continue
+            name = f"fallback_{i}"
+            try:
+                self.add_font(name, "", f)
+                registered.append(name)
+            except Exception:
+                continue
+        if registered:
+            self.set_fallback_fonts(registered)
             
         font_paths = [
             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",

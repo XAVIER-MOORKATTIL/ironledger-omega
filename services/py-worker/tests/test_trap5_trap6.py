@@ -99,7 +99,7 @@ class TestTrap5Trap6(unittest.TestCase):
         rate_eff = Decimal(res["rateEffect"])
         mix_eff = Decimal(res["mixShiftEffect"])
         resid = Decimal(res["decompositionResidual"])
-        self.assertAlmostEqual(float(blended_diff), float(rate_eff + mix_eff + resid), places=12)
+        self.assertEqual(blended_diff, rate_eff + mix_eff + resid)
 
     def test_robust_outliers(self):
         amounts = [1000, 1050, 1020, 1010, 1030, 500000]

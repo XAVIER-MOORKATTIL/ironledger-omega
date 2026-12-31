@@ -152,7 +152,7 @@ export default function AuthScreen({ ready, onRefreshReady, onAuthenticated }: A
         </div>
 
         <p className="muted tiny-note">
-          Sessions use HttpOnly SameSite=Lax cookies only. Zero auth tokens are stored in browser storage.
+          Sessions use HttpOnly; Secure; SameSite=Strict cookies only. Zero auth tokens are stored in browser storage.
         </p>
       </div>
     </div>

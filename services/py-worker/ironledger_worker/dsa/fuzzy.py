@@ -80,19 +80,42 @@ def levenshtein_distance(s1: str, s2: str, max_distance: int = 3) -> int:
 
 
 def match_bank_narration(narration: str, vendors: list[str], max_dist: int = 3) -> list[dict[str, Any]]:
-    """Matches cryptic bank narrations against vendor names using AC automaton + bounded Levenshtein distance."""
+    """Matches cryptic bank narrations against vendor names using AC automaton + pigeonhole-prefiltered bounded Levenshtein."""
     ac = AhoCorasick(vendors)
-    ac_hits = ac.search(narration)
+    ac_hit_set = set(ac.search(narration))
+
+    n_len = len(narration)
+    chunks: list[str] = []
+    if max_dist >= 0 and n_len >= (max_dist + 1) * 2:
+        parts = max_dist + 1
+        q, r = divmod(n_len, parts)
+        pos = 0
+        for i in range(parts):
+            size = q + (1 if i < r else 0)
+            chunks.append(narration[pos : pos + size])
+            pos += size
 
     results: list[dict[str, Any]] = []
-    # Also check trigram / Levenshtein against all vendors
     for v in vendors:
-        dist = levenshtein_distance(narration, v, max_dist)
-        if dist <= max_dist or v in ac_hits:
+        is_exact = v in ac_hit_set
+        if is_exact:
+            dist = levenshtein_distance(narration, v, max_dist) if abs(len(v) - n_len) <= max_dist else max_dist + 1
             results.append({
                 "vendor": v,
                 "levenshteinDistance": dist,
-                "exactSubstringMatch": v in ac_hits,
+                "exactSubstringMatch": True,
+            })
+            continue
+        if abs(len(v) - n_len) > max_dist:
+            continue
+        if chunks and not any(ch in v for ch in chunks):
+            continue
+        dist = levenshtein_distance(narration, v, max_dist)
+        if dist <= max_dist:
+            results.append({
+                "vendor": v,
+                "levenshteinDistance": dist,
+                "exactSubstringMatch": False,
             })
 
     results.sort(key=lambda x: (not x["exactSubstringMatch"], x["levenshteinDistance"]))

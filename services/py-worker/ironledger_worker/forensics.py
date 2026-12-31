@@ -180,6 +180,8 @@ def _benford_screen(abs_amounts: list[int]) -> dict[str, Any]:
             "sampleSize": n,
             "expectedMinSample": MIN_BENFORD_SAMPLE,
             "chiSquare": None,
+            "mad": None,
+            "conformity": "insufficient_sample",
             "criticalValues": {"p05": "15.507", "p01": "20.090", "p001": "26.125"},
             "flagged": False,
             "significance": "none",
@@ -187,21 +189,34 @@ def _benford_screen(abs_amounts: list[int]) -> dict[str, Any]:
         }
 
     chi2 = Decimal("0")
+    abs_prop_diff = Decimal("0")
     n_dec = Decimal(n)
     for d in range(1, 10):
         obs = counts[d]
-        exp = n_dec * BENFORD_PROBS[d]
+        exp_prop = BENFORD_PROBS[d]
+        exp = n_dec * exp_prop
         diff = Decimal(obs) - exp
         chi2 += (diff * diff) / exp
+        abs_prop_diff += abs((Decimal(obs) / n_dec) - exp_prop)
         digits_out.append(
             {
                 "digit": d,
                 "observed": obs,
                 "expected": format(exp.quantize(QUANT_3, rounding=ROUND_HALF_UP), "f"),
                 "observedPct": format(((Decimal(obs) / n_dec) * Decimal(100)).quantize(QUANT_3, rounding=ROUND_HALF_UP), "f"),
-                "expectedPct": format((BENFORD_PROBS[d] * Decimal(100)).quantize(QUANT_3, rounding=ROUND_HALF_UP), "f"),
+                "expectedPct": format((exp_prop * Decimal(100)).quantize(QUANT_3, rounding=ROUND_HALF_UP), "f"),
             }
         )
+
+    mad_q = (abs_prop_diff / Decimal(9)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+    if mad_q <= Decimal("0.006"):
+        conformity = "close"
+    elif mad_q <= Decimal("0.012"):
+        conformity = "acceptable"
+    elif mad_q <= Decimal("0.015"):
+        conformity = "marginal"
+    else:
+        conformity = "nonconforming"
 
     chi2_q = chi2.quantize(QUANT_3, rounding=ROUND_HALF_UP)
     if chi2_q >= CHI2_P001:
@@ -218,6 +233,8 @@ def _benford_screen(abs_amounts: list[int]) -> dict[str, Any]:
         "sampleSize": n,
         "expectedMinSample": MIN_BENFORD_SAMPLE,
         "chiSquare": format(chi2_q, "f"),
+        "mad": format(mad_q, "f"),
+        "conformity": conformity,
         "criticalValues": {"p05": "15.507", "p01": "20.090", "p001": "26.125"},
         "flagged": sig != "none",
         "significance": sig,
