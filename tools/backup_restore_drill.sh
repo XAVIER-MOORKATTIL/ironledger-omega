@@ -158,7 +158,7 @@ async function verifyPostRestore() {
     }
     const auditChains = [];
     for (const t of tenants.rows) {
-      const res = await client.query("SELECT * FROM verify_audit_chain($1::uuid)", [t.id]);
+      let res; await client.query("BEGIN"); try { await client.query("SELECT set_config('app.tenant_id', $1, true)", [t.id]); res = await client.query("SELECT * FROM verify_audit_chain($1::uuid)", [t.id]); } finally { await client.query("ROLLBACK"); }
       if (res.rows.length !== 1 || res.rows[0].is_valid !== true) {
         throw new Error(`Audit hash chain invalid after restore for tenant=${t.id}: ${JSON.stringify(res.rows)}`);
       }
