@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { authLogout, authMe, getHealth, getReady, listAccounts, listPeriods } from './api';
+import { authLogout, authSession, getHealth, getReady, listAccounts, listPeriods } from './api';
 import AuthScreen from './components/AuthScreen';
 import AuditTab from './components/AuditTab';
 import ForensicsTab from './components/ForensicsTab';
@@ -62,8 +62,8 @@ export default function App() {
     const boot = async () => {
       await refreshSystem();
       try {
-        const me = await authMe();
-        if (active) setSession(me);
+        const probe = await authSession();
+        if (active) setSession(probe.authenticated ? probe.session : null);
       } catch {
         if (active) setSession(null);
       } finally {

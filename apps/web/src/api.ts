@@ -77,6 +77,11 @@ export function authMe(): Promise<AuthSession> {
   return requestJson<AuthSession>('/api/auth/me');
 }
 
+export type AuthSessionProbe = { authenticated: true; session: AuthSession } | { authenticated: false };
+export function authSession(): Promise<AuthSessionProbe> {
+  return requestJson<AuthSessionProbe>('/api/auth/session');
+}
+
 export function authRegister(payload: {
   tenantSlug: string;
   tenantName: string;

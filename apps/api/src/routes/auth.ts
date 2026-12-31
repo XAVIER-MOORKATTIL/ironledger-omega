@@ -16,7 +16,7 @@ import {
   parseNonEmptyString,
 } from '../lib/security.js';
 import { checkOrigin } from '../lib/http.js';
-import { authMiddleware, type UserRole } from '../middleware/auth.js';
+import { authMiddleware, optionalAuthMiddleware, type UserRole } from '../middleware/auth.js';
 import { log } from '../logger.js';
 
 interface TenantLookupRow {
@@ -245,6 +245,8 @@ router.post('/logout', checkOrigin, authMiddleware, async (req: Request, res: Re
     res.status(500).json({ error: 'internal_error' });
   }
 });
+
+router.get('/session', optionalAuthMiddleware, (req: Request, res: Response): void => { res.set('Cache-Control', 'no-store'); if (!req.authContext) { res.json({ authenticated: false }); return; } const { tenantId, userId, email, role } = req.authContext; res.json({ authenticated: true, session: { tenantId, userId, email, role } }); });
 
 router.get('/me', authMiddleware, (req: Request, res: Response): void => {
   if (!req.authContext) {
