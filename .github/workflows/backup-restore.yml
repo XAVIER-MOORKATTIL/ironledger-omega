@@ -170,7 +170,6 @@ jobs:
                 let badWh = 0; try { await db.collection("webhook_delivery_logs").insertOne({ tenant_id: "x", attempt: 0 }); } catch (e) { badWh = e.code; }
                 if (badWh !== 121) throw new Error("webhook_delivery_logs validator failed: " + badWh);
                 await db.collection("webhook_delivery_logs").insertOne({ tenant_id: "00000000-0000-0000-0000-000000000001", delivery_id: "deliv-probe-1", event_id: "evt-probe-1", attempt: 1, http_status: 200, duration_ms: 42, error_code: null, created_at: new Date(), expires_at: new Date(Date.now() + 86400000) });
-                await db.collection("webhook_delivery_logs").deleteOne({ delivery_id: "deliv-probe-1" });
                 console.log("Mongo strict validators verified (121 on invalid docs).");
               } finally { await client.close(); }
             })().catch((e) => { console.error(e.message || e); process.exit(1); });
