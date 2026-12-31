@@ -2,15 +2,15 @@ name: CI
 on: [push, pull_request]
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 20
-      - uses: actions/setup-python@v5
+          node-version: "24"
+      - uses: actions/setup-python@v7
         with:
-          python-version: "3.11"
+          python-version: "3.13"
       - name: Ast Guards
         run: |
           python tools/ast_guards.py --self-test
@@ -149,3 +149,70 @@ jobs:
               process.exit(res && res.ok === true ? 0 : 1);
             })().catch((e) => { clearTimeout(guard); console.error(e); process.exit(1); });
           "
+      - name: Container Worker Burst & Healthz Latency
+        run: |
+          docker run --rm \
+            -v "${{ github.workspace }}/tools/worker_burst.mjs:/app/tools/worker_burst.mjs:ro" \
+            ironledger-omega:ci node /app/tools/worker_burst.mjs
+      - name: Probe NotoColorEmoji Compatibility in fpdf2
+        run: |
+          docker run --rm --entrypoint python ironledger-omega:ci -c "
+          import glob
+          from fpdf import FPDF
+          paths = sorted(glob.glob('/usr/share/fonts/**/NotoColorEmoji.ttf', recursive=True))
+          print('emoji_paths=', paths)
+          if paths:
+              try:
+                  p = FPDF()
+                  p.add_font('NotoEmoji', '', paths[0])
+                  p.add_page()
+                  p.set_font('NotoEmoji', '', 12)
+                  p.cell(0, 10, '\U0001f9fe')
+                  print('emoji_render=OK bytes=', len(bytes(p.output())))
+              except Exception as e:
+                  print('emoji_render=ERR', type(e).__name__, str(e)[:160])
+          "
+
+  postgres-gauntlet:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_ephemeral_password
+          POSTGRES_DB: ironledger
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ironledger"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_ADMIN_URL: postgresql://postgres:ci_ephemeral_password@127.0.0.1:5432/ironledger
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: Install API Dependencies
+        run: |
+          cd apps/api
+          npm ci --no-audit --no-fund
+      - name: Provision App Role & Apply Migrations
+        run: |
+          set -euo pipefail
+          node db/postgres/provision_app_role.mjs
+          APP_URL="$(grep '^DATABASE_URL=' .env | cut -d= -f2- | sed 's/sslmode=verify-full/sslmode=disable/')"
+          test -n "$APP_URL"
+          echo "::add-mask::$APP_URL"
+          rm -f .env
+          echo "DATABASE_URL=$APP_URL" >> "$GITHUB_ENV"
+          DATABASE_URL="$DATABASE_ADMIN_URL" node db/postgres/migrate.mjs
+      - name: Verify Phase 1 (ironledger_app)
+        run: node db/postgres/verify_phase1.mjs
+      - name: Check EXPLAIN Budgets
+        run: node tools/check_explain.mjs
+      - name: Run Trap 2 Gauntlet
+        run: node db/postgres/tests/gauntlet.mjs

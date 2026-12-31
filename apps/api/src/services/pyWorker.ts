@@ -25,7 +25,7 @@ export class WorkerExecutionError extends Error {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PY_WORKER_DIR = path.resolve(__dirname, '../../../../services/py-worker');
-const MAX_CONCURRENT = 2;
+const MAX_CONCURRENT = 1;
 const MAX_QUEUE = 4;
 const MAX_STDOUT_BYTES = 4 * 1024 * 1024;
 const MAX_STDERR_BYTES = 16 * 1024;
