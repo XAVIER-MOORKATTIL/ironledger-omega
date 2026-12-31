@@ -4,7 +4,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { log } from './logger.js';
 import { closePgPool, pingPg } from './db/pg.js';
-import { closeMongoClient, isMongoConfigured, pingMongo } from './db/mongo.js';
+import { closeMongoClient, getLedgerEventsCollection, isMongoConfigured, pingMongo } from './db/mongo.js';
 import { startOutboxScheduler, stopOutboxScheduler } from './services/outboxDispatcher.js';
 import { pingWorker } from './services/pyWorker.js';
 import authRouter from './routes/auth.js';
@@ -125,7 +125,7 @@ app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
 
 const server = app.listen(port, '0.0.0.0', () => {
   log('info', `Server running on port ${port}`);
-  startOutboxScheduler();
+  startOutboxScheduler(); if (isMongoConfigured()) { void getLedgerEventsCollection().catch((err) => { log('error', 'mongo_init_deferred', { name: err instanceof Error ? err.name : 'unknown' }); }); }
 });
 
 let shuttingDown = false;
