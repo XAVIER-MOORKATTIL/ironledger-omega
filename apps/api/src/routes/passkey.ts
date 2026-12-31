@@ -308,7 +308,7 @@ router.post('/login/verify', checkOrigin, async (req: Request, res: Response): P
     setSessionCookie(res, raw);
     res.json({ user: { id: userId, email: userRow.email, role: userRow.role } });
   } catch (err) {
-    log('error', 'passkey_login_verify_failed', { error: err instanceof Error ? err.message : String(err) });
+    log('error', 'passkey_login_verify_failed', { error: err instanceof Error ? err.name : 'UnknownError' });
     res.status(400).json({ error: 'verification_failed' });
   }
 });

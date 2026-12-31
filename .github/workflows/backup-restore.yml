@@ -147,9 +147,6 @@ jobs:
                   createdAt: new Date(),
                   dispatchedAt: new Date()
                 });
-                // Probe validator failure for ledger_events
-                let badLedger = 0; try { await client.db(process.env.SOURCE_MONGO_DB).collection("ledger_events").insertOne({ _id: "bad" }); } catch (e) { badLedger = e.code; }
-                if (badLedger !== 121) throw new Error("ledger_events validator failed: " + badLedger);
               } finally {
                 await client.close();
               }
@@ -172,6 +169,8 @@ jobs:
                 if (badRaw !== 121) throw new Error("raw_intakes validator failed: " + badRaw);
                 let badWh = 0; try { await db.collection("webhook_delivery_logs").insertOne({ tenant_id: "x", attempt: 0 }); } catch (e) { badWh = e.code; }
                 if (badWh !== 121) throw new Error("webhook_delivery_logs validator failed: " + badWh);
+                let badLedger = 0; try { await db.collection("ledger_events").insertOne({ _id: "bad" }); } catch (e) { badLedger = e.code; }
+                if (badLedger !== 121) throw new Error("ledger_events validator failed: " + badLedger);
                 await db.collection("webhook_delivery_logs").insertOne({ tenant_id: "00000000-0000-0000-0000-000000000001", delivery_id: "deliv-probe-1", event_id: "evt-probe-1", attempt: 1, http_status: 200, duration_ms: 42, error_code: null, created_at: new Date(), expires_at: new Date(Date.now() + 86400000) });
                 console.log("Mongo strict validators verified (121 on invalid docs).");
               } finally { await client.close(); }
