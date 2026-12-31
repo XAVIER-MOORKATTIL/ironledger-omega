@@ -287,12 +287,18 @@ async function main() {
       assert.equal(before.broken_seq, null);
       assert.equal(String(before.total_checked), '5');
 
-      await auditClient.query("SELECT set_config('app.tenant_id', $1, true)", [tenantB]);
-      await assert.rejects(
-        () => auditClient.query('SELECT * FROM verify_audit_chain($1)', [tenantC]),
-        /tenant_mismatch/,
-      );
       await auditClient.query('COMMIT');
+
+      await auditClient.query('BEGIN');
+      try {
+        await auditClient.query("SELECT set_config('app.tenant_id', $1, true)", [tenantB]);
+        await assert.rejects(
+          () => auditClient.query('SELECT * FROM verify_audit_chain($1)', [tenantC]),
+          /tenant_mismatch/,
+        );
+      } finally {
+        await auditClient.query('ROLLBACK').catch(() => {});
+      }
     } finally {
       auditClient.release();
     }
