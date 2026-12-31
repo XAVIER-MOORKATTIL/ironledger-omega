@@ -44,6 +44,7 @@ const cspDirectives = {
 
 app.use(helmet({
   contentSecurityPolicy: { useDefaults: false, directives: cspDirectives },
+  crossOriginEmbedderPolicy: { policy: 'require-corp' },
   frameguard: { action: 'deny' }
 }));
 

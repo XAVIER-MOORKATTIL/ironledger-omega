@@ -36,10 +36,10 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: 24
 
       - name: Install API Dependencies & Backup Tools
         run: |
@@ -137,6 +137,16 @@ jobs:
                   created_at: new Date(),
                   expires_at: new Date(Date.now() + 86400000)
                 });
+                await client.db(process.env.SOURCE_MONGO_DB).collection("ledger_events").insertOne({
+                  _id: "00000000-0000-0000-0000-000000003001",
+                  tenantId: "00000000-0000-0000-0000-000000000001",
+                  aggregateType: "journal_entry",
+                  aggregateId: "00000000-0000-0000-0000-000000001000",
+                  eventType: "journal.posted",
+                  payload: { entryId: "00000000-0000-0000-0000-000000001000" },
+                  createdAt: new Date(),
+                  dispatchedAt: new Date()
+                });
               } finally {
                 await client.close();
               }
@@ -151,7 +161,7 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Check Backup Secrets
         id: secrets
@@ -214,7 +224,7 @@ jobs:
 
       - name: Upload Encrypted Backup
         if: steps.secrets.outputs.configured == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ironledger-encrypted-backup
           path: backup_out/*

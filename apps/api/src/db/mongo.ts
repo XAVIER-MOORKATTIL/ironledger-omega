@@ -13,6 +13,33 @@ export interface MongoLedgerEventDoc {
 }
 
 const LEDGER_EVENTS_COLLECTION = 'ledger_events';
+const LEDGER_EVENT_TTL_SECONDS = 90 * 24 * 60 * 60;
+const LEDGER_EVENTS_VALIDATOR = {
+  $jsonSchema: {
+    bsonType: 'object',
+    additionalProperties: false,
+    required: [
+      '_id',
+      'tenantId',
+      'aggregateType',
+      'aggregateId',
+      'eventType',
+      'payload',
+      'createdAt',
+      'dispatchedAt',
+    ],
+    properties: {
+      _id: { bsonType: 'string', minLength: 1 },
+      tenantId: { bsonType: 'string', minLength: 1 },
+      aggregateType: { bsonType: 'string', minLength: 1 },
+      aggregateId: { bsonType: 'string', minLength: 1 },
+      eventType: { bsonType: 'string', minLength: 1 },
+      payload: { bsonType: 'object' },
+      createdAt: { bsonType: 'date' },
+      dispatchedAt: { bsonType: 'date' },
+    },
+  },
+};
 
 let client: MongoClient | null = null;
 let indexPromise: Promise<void> | null = null;
@@ -42,16 +69,49 @@ export async function pingMongo(): Promise<void> {
   await getMongoDb().command({ ping: 1 });
 }
 
+async function ensureLedgerEventsSchemaAndIndexes(
+  db: Db,
+  col: Collection<MongoLedgerEventDoc>
+): Promise<void> {
+  try {
+    await db.createCollection(LEDGER_EVENTS_COLLECTION, {
+      validator: LEDGER_EVENTS_VALIDATOR,
+      validationLevel: 'strict',
+      validationAction: 'error',
+    });
+  } catch (err) {
+    const mongoErr = err as { code?: number; codeName?: string };
+    if (mongoErr.code !== 48 && mongoErr.codeName !== 'NamespaceExists') {
+      throw err;
+    }
+    await db.command({
+      collMod: LEDGER_EVENTS_COLLECTION,
+      validator: LEDGER_EVENTS_VALIDATOR,
+      validationLevel: 'strict',
+      validationAction: 'error',
+    });
+  }
+  await Promise.all([
+    col.createIndex({ tenantId: 1, createdAt: -1 }, { name: 'idx_tenant_created_at' }),
+    col.createIndex(
+      { aggregateType: 1, aggregateId: 1, createdAt: -1 },
+      { name: 'idx_aggregate_lookup' }
+    ),
+    col.createIndex(
+      { dispatchedAt: 1 },
+      { name: 'idx_ttl_dispatched_at', expireAfterSeconds: LEDGER_EVENT_TTL_SECONDS }
+    ),
+  ]);
+}
+
 export async function getLedgerEventsCollection(): Promise<Collection<MongoLedgerEventDoc>> {
-  const col = getMongoDb().collection<MongoLedgerEventDoc>(LEDGER_EVENTS_COLLECTION);
+  const db = getMongoDb();
+  const col = db.collection<MongoLedgerEventDoc>(LEDGER_EVENTS_COLLECTION);
   if (!indexPromise) {
-    indexPromise = col
-      .createIndex({ tenantId: 1, createdAt: -1 }, { name: 'idx_tenant_created_at' })
-      .then(() => undefined)
-      .catch((err) => {
-        indexPromise = null;
-        throw err;
-      });
+    indexPromise = ensureLedgerEventsSchemaAndIndexes(db, col).catch((err) => {
+      indexPromise = null;
+      throw err;
+    });
   }
   await indexPromise;
   return col;

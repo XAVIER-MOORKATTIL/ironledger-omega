@@ -138,9 +138,130 @@ if [[ "$MODE_VAL" == "drill" ]]; then
     run().catch((e) => { console.error(e.message || e); process.exit(1); });
   '
 
+  node <<'JS'
+const fs = require("fs");
+const path = require("path");
+const { createRequire } = require("module");
+const apiRequire = createRequire(path.resolve("apps/api/package.json"));
+const { Pool } = apiRequire("pg");
+
+const scr = new Pool({ connectionString: process.env.SCRATCH_PG_URL });
+const requireNonEmpty = process.env.REQUIRE_NONEMPTY === "1";
+
+async function verifyPostRestore() {
+  const client = await scr.connect();
+  try {
+    // 1. Verify hash chain for every tenant on the restored scratch DB
+    const tenants = await client.query("SELECT id::text AS id FROM tenants ORDER BY id");
+    if (requireNonEmpty && tenants.rows.length === 0) {
+      throw new Error("No tenants found on scratch DB during post-restore audit verification");
+    }
+    const auditChains = [];
+    for (const t of tenants.rows) {
+      const res = await client.query("SELECT * FROM verify_audit_chain($1::uuid)", [t.id]);
+      if (res.rows.length !== 1 || res.rows[0].is_valid !== true) {
+        throw new Error(`Audit hash chain invalid after restore for tenant=${t.id}: ${JSON.stringify(res.rows)}`);
+      }
+      auditChains.push({ tenantId: t.id, isValid: true });
+    }
+
+    // 2. Verify FORCE ROW LEVEL SECURITY flags on restored tables
+    const coreTables = [
+      "tenants",
+      "accounts",
+      "fiscal_periods",
+      "journal_entries",
+      "journal_lines",
+      "audit_events",
+      "outbox_events",
+    ];
+    const extraTables = [
+      "users",
+      "sessions",
+      "webauthn_credentials",
+      "webauthn_challenges",
+      "api_rate_limits",
+      "webhook_endpoints",
+      "webhook_dlq",
+      "idempotency_keys",
+    ];
+    const rlsRes = await client.query(
+      `SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity
+       FROM pg_class c
+       JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relname = ANY($1::text[])
+       ORDER BY c.relname`,
+      [[...coreTables, ...extraTables]]
+    );
+    const seen = new Set(rlsRes.rows.map((r) => r.relname));
+    for (const req of coreTables) {
+      if (!seen.has(req)) throw new Error(`Core table missing from RLS check after restore: ${req}`);
+    }
+    for (const r of rlsRes.rows) {
+      if (!r.relrowsecurity || !r.relforcerowsecurity) {
+        throw new Error(`FORCE RLS missing after restore on ${r.relname}: rls=${r.relrowsecurity} force=${r.relforcerowsecurity}`);
+      }
+    }
+
+    // 3. Prove non-superuser NOSUPERUSER NOBYPASSRLS isolation inside rolled-back tx
+    let rlsProbe = { checked: false, tablesForced: rlsRes.rows.length };
+    if (tenants.rows.length > 0) {
+      const tenantA = tenants.rows[0].id;
+      const decoyB = tenantA === "00000000-0000-0000-0000-000000009999"
+        ? "00000000-0000-0000-0000-000000009998"
+        : "00000000-0000-0000-0000-000000009999";
+      await client.query("BEGIN");
+      try {
+        await client.query("DROP ROLE IF EXISTS ironledger_drill_app");
+        await client.query("CREATE ROLE ironledger_drill_app NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOLOGIN");
+        await client.query("GRANT USAGE ON SCHEMA public TO ironledger_drill_app");
+        await client.query("GRANT SELECT ON tenants, journal_lines, audit_events TO ironledger_drill_app");
+        await client.query("GRANT EXECUTE ON FUNCTION verify_audit_chain(UUID) TO ironledger_drill_app");
+        await client.query("SET LOCAL ROLE ironledger_drill_app");
+
+        // Empty tenant context must leak 0 rows
+        await client.query("SELECT set_config('app.tenant_id', '', true)");
+        const emptyCount = Number((await client.query("SELECT COUNT(*)::text AS c FROM journal_lines")).rows[0].c);
+        if (emptyCount !== 0) throw new Error(`RLS leak with unset app.tenant_id: rows=${emptyCount}`);
+
+        // Tenant A sees only Tenant A rows and verifies its chain under non-superuser RLS
+        await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantA]);
+        const bleedJl = Number((await client.query("SELECT COUNT(*)::text AS c FROM journal_lines WHERE tenant_id <> $1::uuid", [tenantA])).rows[0].c);
+        const bleedAe = Number((await client.query("SELECT COUNT(*)::text AS c FROM audit_events WHERE tenant_id <> $1::uuid", [tenantA])).rows[0].c);
+        if (bleedJl !== 0 || bleedAe !== 0) throw new Error(`Cross-tenant bleed under Tenant A: jl=${bleedJl} ae=${bleedAe}`);
+        const chainA = await client.query("SELECT * FROM verify_audit_chain($1::uuid)", [tenantA]);
+        if (chainA.rows.length !== 1 || chainA.rows[0].is_valid !== true) {
+          throw new Error(`verify_audit_chain failed under non-superuser RLS for ${tenantA}`);
+        }
+
+        // Decoy Tenant B sees 0 Tenant A rows
+        await client.query("SELECT set_config('app.tenant_id', $1, true)", [decoyB]);
+        const decoyJl = Number((await client.query("SELECT COUNT(*)::text AS c FROM journal_lines")).rows[0].c);
+        const decoyAe = Number((await client.query("SELECT COUNT(*)::text AS c FROM audit_events")).rows[0].c);
+        if (decoyJl !== 0 || decoyAe !== 0) throw new Error(`RLS bleed into decoy Tenant B: jl=${decoyJl} ae=${decoyAe}`);
+
+        rlsProbe = { checked: true, tablesForced: rlsRes.rows.length, tenantA, emptyCount: 0, decoyCount: 0 };
+      } finally {
+        await client.query("ROLLBACK");
+      }
+    }
+
+    const report = JSON.parse(fs.readFileSync(process.env.PG_REPORT_PATH, "utf8"));
+    report.auditChains = auditChains;
+    report.rlsProbe = rlsProbe;
+    fs.writeFileSync(process.env.PG_REPORT_PATH, JSON.stringify(report));
+  } finally {
+    client.release();
+    await scr.end();
+  }
+}
+
+verifyPostRestore().catch((e) => { console.error(e.message || e); process.exit(1); });
+JS
+
   MONGO_DUMP_AGE="$WORK/mongo.archive.gz.age"
   mongodump --uri="$SOURCE_MONGO_URI" --db="$SOURCE_MONGO_DB" --archive --gzip | age -r "$RECIPIENT" -o "$MONGO_DUMP_AGE"
-  assert_encrypted_archive "$MONGO_DUMP_AGE" "raw_intakes" "webhook_delivery_logs"
+  assert_encrypted_archive "$MONGO_DUMP_AGE" "raw_intakes" "webhook_delivery_logs" "ledger_events"
 
   age -d -i "$AGE_KEY_FILE" "$MONGO_DUMP_AGE" | mongorestore --uri="$SCRATCH_MONGO_URI" --archive --gzip --drop --nsFrom="${SOURCE_MONGO_DB}.*" --nsTo="${SCRATCH_MONGO_DB}.*"
 
@@ -209,7 +330,7 @@ elif [[ "$MODE_VAL" == "backup" ]]; then
   assert_encrypted_archive "$OUT_DIR/pg.dump.age" "CREATE TABLE" "audit_events" "journal_lines"
 
   mongodump --uri="$MONGO_URI" --db="$SOURCE_MONGO_DB" --archive --gzip | age -r "$AGE_RECIPIENT" -o "$OUT_DIR/mongo.archive.gz.age"
-  assert_encrypted_archive "$OUT_DIR/mongo.archive.gz.age" "raw_intakes" "webhook_delivery_logs"
+  assert_encrypted_archive "$OUT_DIR/mongo.archive.gz.age" "raw_intakes" "webhook_delivery_logs" "ledger_events"
 
   (cd "$OUT_DIR" && sha256sum pg.dump.age mongo.archive.gz.age > SHA256SUMS.txt)
   echo '{"status":"backup_completed"}'
