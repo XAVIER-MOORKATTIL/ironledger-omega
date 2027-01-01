@@ -48,21 +48,21 @@ jobs:
         run: |
           (cd apps/api && npm ci --no-audit --no-fund)
           sudo apt-get update
-       sudo apt-get install -y --no-install-recommends ca-certificates curl lsb-release python3
-       AGE_ARCH="$(dpkg --print-architecture)"
-       AGE_URL="$(curl -fsSL https://api.github.com/repos/FiloSottile/age/releases/tags/v1.4.0 | python3 -c "import json, sys; sfx = 'linux-' + sys.argv[1] + '.tar.gz'; d = json.load(sys.stdin); print(next(a['browser_download_url'] for a in d['assets'] if a['name'].endswith(sfx)))" "$AGE_ARCH")"
-       test -n "$AGE_URL"
-       AGE_TMP="$(mktemp -d)"
-       curl -fsSL "$AGE_URL" | tar -xz -C "$AGE_TMP"
-       AGE_BIN="$(find "$AGE_TMP" -type f -name age | head -n 1)"
-       AGE_KEYGEN_BIN="$(find "$AGE_TMP" -type f -name age-keygen | head -n 1)"
-       test -n "$AGE_BIN" && test -n "$AGE_KEYGEN_BIN"
-       sudo install -m 0755 "$AGE_BIN" /usr/local/bin/age
-       sudo install -m 0755 "$AGE_KEYGEN_BIN" /usr/local/bin/age-keygen
-       rm -rf "$AGE_TMP"
-       AGE_VER="$(age --version)"
-       echo "Resolved age: $AGE_VER"
-       grep -qE '^v?1\.4\.0$' <<< "$AGE_VER"
+          sudo apt-get install -y --no-install-recommends ca-certificates curl lsb-release python3
+          AGE_ARCH="$(dpkg --print-architecture)"
+          AGE_URL="$(curl -fsSL https://api.github.com/repos/FiloSottile/age/releases/tags/v1.4.0 | python3 -c "import json, sys; sfx = 'linux-' + sys.argv[1] + '.tar.gz'; d = json.load(sys.stdin); print(next(a['browser_download_url'] for a in d['assets'] if a['name'].endswith(sfx)))" "$AGE_ARCH")"
+          test -n "$AGE_URL"
+          AGE_TMP="$(mktemp -d)"
+          curl -fsSL "$AGE_URL" | tar -xz -C "$AGE_TMP"
+          AGE_BIN="$(find "$AGE_TMP" -type f -name age | head -n 1)"
+          AGE_KEYGEN_BIN="$(find "$AGE_TMP" -type f -name age-keygen | head -n 1)"
+          test -n "$AGE_BIN" && test -n "$AGE_KEYGEN_BIN"
+          sudo install -m 0755 "$AGE_BIN" /usr/local/bin/age
+          sudo install -m 0755 "$AGE_KEYGEN_BIN" /usr/local/bin/age-keygen
+          rm -rf "$AGE_TMP"
+          AGE_VER="$(age --version)"
+          echo "Resolved age: $AGE_VER"
+          grep -qE '^v?1\.4\.0$' <<< "$AGE_VER"
           if ! apt-cache show postgresql-client-17 >/dev/null 2>&1; then
             sudo install -d /usr/share/postgresql-common/pgdg
             sudo curl -fsSLo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
@@ -228,21 +228,21 @@ jobs:
         if: steps.secrets.outputs.configured == 'true'
         run: |
           sudo apt-get update
-       sudo apt-get install -y --no-install-recommends ca-certificates curl lsb-release python3
-       AGE_ARCH="$(dpkg --print-architecture)"
-       AGE_URL="$(curl -fsSL https://api.github.com/repos/FiloSottile/age/releases/tags/v1.4.0 | python3 -c "import json, sys; sfx = 'linux-' + sys.argv[1] + '.tar.gz'; d = json.load(sys.stdin); print(next(a['browser_download_url'] for a in d['assets'] if a['name'].endswith(sfx)))" "$AGE_ARCH")"
-       test -n "$AGE_URL"
-       AGE_TMP="$(mktemp -d)"
-       curl -fsSL "$AGE_URL" | tar -xz -C "$AGE_TMP"
-       AGE_BIN="$(find "$AGE_TMP" -type f -name age | head -n 1)"
-       AGE_KEYGEN_BIN="$(find "$AGE_TMP" -type f -name age-keygen | head -n 1)"
-       test -n "$AGE_BIN" && test -n "$AGE_KEYGEN_BIN"
-       sudo install -m 0755 "$AGE_BIN" /usr/local/bin/age
-       sudo install -m 0755 "$AGE_KEYGEN_BIN" /usr/local/bin/age-keygen
-       rm -rf "$AGE_TMP"
-       AGE_VER="$(age --version)"
-       echo "Resolved age: $AGE_VER"
-       grep -qE '^v?1\.4\.0$' <<< "$AGE_VER"
+          sudo apt-get install -y --no-install-recommends ca-certificates curl lsb-release python3
+          AGE_ARCH="$(dpkg --print-architecture)"
+          AGE_URL="$(curl -fsSL https://api.github.com/repos/FiloSottile/age/releases/tags/v1.4.0 | python3 -c "import json, sys; sfx = 'linux-' + sys.argv[1] + '.tar.gz'; d = json.load(sys.stdin); print(next(a['browser_download_url'] for a in d['assets'] if a['name'].endswith(sfx)))" "$AGE_ARCH")"
+          test -n "$AGE_URL"
+          AGE_TMP="$(mktemp -d)"
+          curl -fsSL "$AGE_URL" | tar -xz -C "$AGE_TMP"
+          AGE_BIN="$(find "$AGE_TMP" -type f -name age | head -n 1)"
+          AGE_KEYGEN_BIN="$(find "$AGE_TMP" -type f -name age-keygen | head -n 1)"
+          test -n "$AGE_BIN" && test -n "$AGE_KEYGEN_BIN"
+          sudo install -m 0755 "$AGE_BIN" /usr/local/bin/age
+          sudo install -m 0755 "$AGE_KEYGEN_BIN" /usr/local/bin/age-keygen
+          rm -rf "$AGE_TMP"
+          AGE_VER="$(age --version)"
+          echo "Resolved age: $AGE_VER"
+          grep -qE '^v?1\.4\.0$' <<< "$AGE_VER"
           if ! apt-cache show postgresql-client-17 >/dev/null 2>&1; then
             sudo install -d /usr/share/postgresql-common/pgdg
             sudo curl -fsSLo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
