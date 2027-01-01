@@ -7,7 +7,7 @@ from typing import Any
 from .money import WorkerInputError, parse_minor_int_str
 
 ZERO_HASH = "0" * 64
-MIN_BENFORD_SAMPLE = 50
+MIN_BENFORD_SAMPLE = 110
 QUANT_3 = Decimal("0.001")
 QUANT_4 = Decimal("0.0001")
 
@@ -174,7 +174,7 @@ def _benford_screen(abs_amounts: list[int]) -> dict[str, Any]:
     if n < MIN_BENFORD_SAMPLE:
         for d in range(1, 10):
             obs = counts[d]
-            digits_out.append({"digit": d, "observed": obs, "expectedPct": format((BENFORD_PROBS[d] * Decimal(100)).quantize(QUANT_3), "f")})
+            digits_out.append({"digit": d, "observed": obs, "expectedPct": format((BENFORD_PROBS[d] * Decimal(100)).quantize(QUANT_3, rounding=ROUND_HALF_UP), "f")})
         return {
             "status": "insufficient_sample",
             "sampleSize": n,

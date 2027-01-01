@@ -240,13 +240,13 @@ def _validate_utr(val: str, row: int, col: int) -> str | None:
 def _is_ambiguous_date(val: str) -> bool:
     # DD/MM/YYYY vs MM/DD/YYYY (or DD-MM-YYYY) ambiguity: both <= 12 and distinct, 4-digit year last.
     s = val.strip()
-    sep = '/' if '/' in s else ('-' if '-' in s else '')
+    sep = '/' if '/' in s else ('-' if '-' in s else ('.' if '.' in s else ''))
     if not sep:
         return False
     parts = s.split(sep)
     if len(parts) == 3:
         d, m, y = parts[0], parts[1], parts[2]
-        if d.isdigit() and m.isdigit() and y.isdigit() and len(y) == 4:
+        if d.isascii() and d.isdigit() and m.isascii() and m.isdigit() and y.isascii() and y.isdigit() and len(y) == 4:
             di, mi = int(d), int(m)
             if 1 <= di <= 12 and 1 <= mi <= 12 and di != mi:
                 return True
@@ -336,11 +336,13 @@ def read_xlsx_table(raw_bytes: bytes) -> tuple[list[str], list[tuple[int, list[s
                 elif stag == "v":
                     v_text = sub.text or ""
 
+            val = ""
             if has_formula:
                 warnings.append({"code": "formula_cell_ignored", "row": row_num, "col": col_idx + 1})
-
-            val = ""
-            if cell_type == "s":
+                if cell_type == "e":
+                    warnings.append({"code": "excel_error_cell", "row": row_num, "col": col_idx + 1})
+                val = ""
+            elif cell_type == "s":
                 if v_text is not None and v_text.isdigit():
                     s_idx = int(v_text)
                     if 0 <= s_idx < len(shared_strings):
@@ -355,9 +357,7 @@ def read_xlsx_table(raw_bytes: bytes) -> tuple[list[str], list[tuple[int, list[s
             elif cell_type == "str":
                 val = v_text or ""
             else:
-                if has_formula:
-                    val = ""
-                elif v_text is not None:
+                if v_text is not None:
                     if style_idx in date_styles:
                         iso = _excel_serial_to_iso(v_text, date1904)
                         if iso is not None:

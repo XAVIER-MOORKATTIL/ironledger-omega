@@ -29,7 +29,7 @@ def predict_settlement_lag(invoices: list[dict[str, Any]], cutoff_ts: str) -> di
         created_dt = datetime_from_iso(created_at_str)
 
         # Leakage guard: feature timestamp > cutoff_ts
-        if created_dt > cutoff_dt:
+        if created_dt > cutoff_dt or inv_dt > cutoff_dt:
             leakage_detected = True
 
         if not settled_date:
@@ -41,6 +41,15 @@ def predict_settlement_lag(invoices: list[dict[str, Any]], cutoff_ts: str) -> di
             continue
 
         set_dt = datetime_from_iso(str(settled_date))
+        if set_dt > cutoff_dt:
+            # Post-cutoff settlement must be right-censored to prevent future outcome leakage.
+            censored_count += 1
+            censored_duration = (cutoff_dt.date() - inv_dt.date()).days
+            if censored_duration < 0:
+                censored_duration = 0
+            km_events.append((censored_duration, False))
+            continue
+
         lag_days = (set_dt.date() - inv_dt.date()).days
         if lag_days < 0:
             lag_days = 0
