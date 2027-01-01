@@ -50,10 +50,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ca-certificates curl lsb-release python3
           AGE_ARCH="$(dpkg --print-architecture)"
-          AGE_URL="$(curl -fsSL https://api.github.com/repos/FiloSottile/age/releases/tags/v1.4.0 | python3 -c "import json, sys; sfx = 'linux-' + sys.argv[1] + '.tar.gz'; d = json.load(sys.stdin); print(next(a['browser_download_url'] for a in d['assets'] if a['name'].endswith(sfx)))" "$AGE_ARCH")"
+             AGE_URL="https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-${AGE_ARCH}.tar.gz"
           test -n "$AGE_URL"
           AGE_TMP="$(mktemp -d)"
-          curl -fsSL "$AGE_URL" | tar -xz -C "$AGE_TMP"
+          curl -fsSL --retry 3 --retry-delay 2 "$AGE_URL" | tar -xz -C "$AGE_TMP"
           AGE_BIN="$(find "$AGE_TMP" -type f -name age | head -n 1)"
           AGE_KEYGEN_BIN="$(find "$AGE_TMP" -type f -name age-keygen | head -n 1)"
           test -n "$AGE_BIN" && test -n "$AGE_KEYGEN_BIN"
@@ -230,10 +230,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ca-certificates curl lsb-release python3
           AGE_ARCH="$(dpkg --print-architecture)"
-          AGE_URL="$(curl -fsSL https://api.github.com/repos/FiloSottile/age/releases/tags/v1.4.0 | python3 -c "import json, sys; sfx = 'linux-' + sys.argv[1] + '.tar.gz'; d = json.load(sys.stdin); print(next(a['browser_download_url'] for a in d['assets'] if a['name'].endswith(sfx)))" "$AGE_ARCH")"
+             AGE_URL="https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-${AGE_ARCH}.tar.gz"
           test -n "$AGE_URL"
           AGE_TMP="$(mktemp -d)"
-          curl -fsSL "$AGE_URL" | tar -xz -C "$AGE_TMP"
+          curl -fsSL --retry 3 --retry-delay 2 "$AGE_URL" | tar -xz -C "$AGE_TMP"
           AGE_BIN="$(find "$AGE_TMP" -type f -name age | head -n 1)"
           AGE_KEYGEN_BIN="$(find "$AGE_TMP" -type f -name age-keygen | head -n 1)"
           test -n "$AGE_BIN" && test -n "$AGE_KEYGEN_BIN"
