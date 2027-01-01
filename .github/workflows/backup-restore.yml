@@ -270,6 +270,23 @@ jobs:
         with:
           version: "100.20.1"
 
+      - name: Install PostgreSQL 18 Client
+        run: |
+          if ! grep -rqE '^[[:space:]]*(deb[[:space:]]|URIs:).*apt\.postgresql\.org' /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null; then
+            sudo install -d -m 0755 /usr/share/postgresql-common/pgdg
+            sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+            if command -v gpg >/dev/null 2>&1; then
+              gpg --show-keys --with-colons /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc | grep "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8" >/dev/null
+            fi
+            CODENAME="$(. /etc/os-release && echo "$VERSION_CODENAME")"
+            echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${CODENAME}-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+          fi
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends postgresql-client-18
+          echo "/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
+          /usr/lib/postgresql/18/bin/pg_dump --version
+          /usr/lib/postgresql/18/bin/psql --version
+
       - name: Run Encrypted Backup
         if: steps.secrets.outputs.configured == 'true'
         env:
