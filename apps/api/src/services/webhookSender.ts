@@ -18,43 +18,59 @@ const BLOCKED_IPV4 = [
 ];
 
 function isIpBlocked(ip: string): boolean {
-  if (net.isIPv4(ip)) {
-    const octets = ip.split('.').map(Number);
+  if (ip.includes('%')) return true; // reject IPv6 zone IDs outright
+  const cleanIp = ip.toLowerCase();
+  if (net.isIPv4(cleanIp)) {
+    const octets = cleanIp.split('.').map(Number);
     const val = ((octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]) >>> 0;
-    const blocked = BLOCKED_IPV4.some(r => val >= r.start && val <= r.end);
-    return blocked;
+    return BLOCKED_IPV4.some(r => val >= r.start && val <= r.end);
   }
-  if (net.isIPv6(ip)) {
-    const parts = ip.split(':');
-    let expanded: string[] = [];
-    if (ip.includes('::')) {
-        const [left, right] = ip.split('::');
-        const leftParts = left ? left.split(':') : [];
-        const rightParts = right ? right.split(':') : [];
-        const missing = 8 - (leftParts.length + rightParts.length);
-        expanded = [...leftParts, ...Array(missing).fill('0'), ...rightParts];
-    } else {
-        expanded = parts;
+  if (net.isIPv6(cleanIp)) {
+    let normalized = cleanIp;
+    const lastColon = normalized.lastIndexOf(':');
+    const tail = normalized.slice(lastColon + 1);
+    if (net.isIPv4(tail)) {
+      const o = tail.split('.').map(Number);
+      const hi = ((o[0] << 8) | o[1]).toString(16);
+      const lo = ((o[2] << 8) | o[3]).toString(16);
+      normalized = `${normalized.slice(0, lastColon + 1)}${hi}:${lo}`;
     }
+    let expanded: string[];
+    if (normalized.includes('::')) {
+      const [left, right] = normalized.split('::');
+      const leftParts = left ? left.split(':') : [];
+      const rightParts = right ? right.split(':') : [];
+      const missing = 8 - (leftParts.length + rightParts.length);
+      if (missing < 0) return true;
+      expanded = [...leftParts, ...Array(missing).fill('0'), ...rightParts];
+    } else {
+      expanded = normalized.split(':');
+    }
+    if (expanded.length !== 8) return true;
     const hex = expanded.map(h => parseInt(h, 16));
-    
+    if (hex.some(h => Number.isNaN(h) || h < 0 || h > 0xffff)) return true;
+
     if (hex.slice(0, 8).every(h => h === 0)) return true; // ::/128
     if (hex.slice(0, 7).every(h => h === 0) && hex[7] === 1) return true; // ::1
-    if (hex[0] >= 0xfc00 && hex[0] <= 0xfdff) return true; // fc00::/7
-    if (hex[0] >= 0xfe80 && hex[0] <= 0xfebf) return true; // fe80::/10
-    if (hex[0] >= 0xff00 && hex[0] <= 0xffff) return true; // ff00::/8
-    if (hex.slice(0, 6).every(h => h === 0)) return true; // ::/96
-    if (hex[0] === 0x64 && hex[1] === 0xff9b && hex.slice(2, 6).every(h => h === 0)) return true; // 64:ff9b::/96
-    if (hex[0] === 0x2002) return true; // 2002::/16
+    if (hex[0] === 0x0100 && hex[1] === 0 && hex[2] === 0 && hex[3] === 0) return true; // 100::/64 (RFC 6666)
+    if (hex[0] >= 0xfc00 && hex[0] <= 0xfdff) return true; // fc00::/7 (ULA, incl. fd00:ec2::254)
+    if (hex[0] >= 0xfe80 && hex[0] <= 0xfebf) return true; // fe80::/10 (link-local)
+    if (hex[0] >= 0xfec0 && hex[0] <= 0xfeff) return true; // fec0::/10 (deprecated site-local)
+    if (hex[0] >= 0xff00 && hex[0] <= 0xffff) return true; // ff00::/8 (multicast)
+    if (hex.slice(0, 6).every(h => h === 0)) return true; // ::/96 (IPv4-compatible)
+    if (hex[0] === 0x0064 && hex[1] === 0xff9b && hex.slice(2, 6).every(h => h === 0)) return true; // 64:ff9b::/96 (NAT64)
+    if (hex[0] === 0x0064 && hex[1] === 0xff9b && hex[2] === 1) return true; // 64:ff9b:1::/48 (RFC 8215)
+    if (hex[0] === 0x2001 && hex[1] === 0x0000) return true; // 2001::/32 (Teredo)
+    if (hex[0] === 0x2001 && hex[1] === 0x0db8) return true; // 2001:db8::/32 (documentation)
+    if (hex[0] === 0x2002) return true; // 2002::/16 (6to4)
     if (hex.slice(0, 5).every(h => h === 0) && hex[5] === 0xffff) {
-        const ipv4 = `${hex[6] >> 8}.${hex[6] & 0xff}.${hex[7] >> 8}.${hex[7] & 0xff}`;
-        return isIpBlocked(ipv4);
+      const ipv4 = `${hex[6] >> 8}.${hex[6] & 0xff}.${hex[7] >> 8}.${hex[7] & 0xff}`;
+      return isIpBlocked(ipv4);
     }
     return false;
   }
-  return false;
+  return true; // fail closed
 }
-
 export async function validateUrlAndResolveIp(rawUrl: string): Promise<{ address: string; family: number; hostname: string; port: number; pathname: string; search: string; host: string }> {
   const parsed = new URL(rawUrl);
   if (parsed.username || parsed.password) throw new Error('ssrf_credentials_not_allowed');
@@ -135,7 +151,7 @@ export async function sendSignedWebhook(
   const signature = crypto.createHmac('sha256', secret).update(`${timestamp}.${rawPayload}`).digest('hex');
 
   const validated = await validateUrlAndResolveIp(endpointUrl);
-  const isHttps = endpointUrl.startsWith('https:');
+  const isHttps = new URL(endpointUrl).protocol === 'https:';
   const lib = isHttps ? https : http;
   
   const headers: Record<string, string | number> = {
@@ -155,6 +171,7 @@ export async function sendSignedWebhook(
     let settled = false;
     const timer = setTimeout(() => {
       finish(() => reject(new Error('webhook_timeout')));
+      req.destroy();
     }, timeoutMs);
 
     const finish = (fn: () => void) => {
@@ -171,7 +188,10 @@ export async function sendSignedWebhook(
         path: validated.pathname + validated.search,
         method: 'POST',
         headers,
-        servername: !net.isIP(validated.hostname) ? validated.hostname : undefined,
+        servername: (() => {
+          const bare = validated.hostname.replace(/^\[|\]$/g, '');
+          return !net.isIP(bare) ? bare : undefined;
+        })(),
         rejectUnauthorized: true,
       },
       (res) => {
