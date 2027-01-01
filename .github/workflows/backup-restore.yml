@@ -9,6 +9,9 @@ on:
     - cron: '0 3 * * 0'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   drill:
     runs-on: ubuntu-24.04
@@ -70,7 +73,7 @@ jobs:
       - name: Install Mongo Database Tools
         uses: brianlund/setup-mongodb-database-tools@v1
         with:
-          version: latest
+          version: "100.20.1"
 
       - name: Seed & Run Encrypted Scratch-Restore Drill
         env:
@@ -193,13 +196,19 @@ jobs:
           AGE_RECIPIENT: ${{ secrets.AGE_RECIPIENT }}
           MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
           MONGO_URI: ${{ secrets.MONGO_URI }}
+          SOURCE_MONGO_DB: ${{ secrets.SOURCE_MONGO_DB }}
         run: |
-          if [[ -n "$AGE_RECIPIENT" && -n "$MIGRATION_DATABASE_URL" && -n "$MONGO_URI" ]]; then
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "Backup secrets not configured; skipping live backup."
+          missing=()
+          for v in AGE_RECIPIENT MIGRATION_DATABASE_URL MONGO_URI SOURCE_MONGO_DB; do
+            if [[ -z "${!v:-}" ]]; then
+              missing+=("$v")
+            fi
+          done
+          if (( ${#missing[@]} > 0 )); then
+            echo "::error::Missing required backup secrets: ${missing[*]}"
+            exit 1
           fi
+          echo "configured=true" >> "$GITHUB_OUTPUT"
 
       - name: Install Backup Tools
         if: steps.secrets.outputs.configured == 'true'
@@ -231,7 +240,7 @@ jobs:
         if: steps.secrets.outputs.configured == 'true'
         uses: brianlund/setup-mongodb-database-tools@v1
         with:
-          version: latest
+          version: "100.20.1"
 
       - name: Run Encrypted Backup
         if: steps.secrets.outputs.configured == 'true'
@@ -252,4 +261,4 @@ jobs:
         with:
           name: ironledger-encrypted-backup
           path: backup_out/*
-          retention-days: 7
+          retention-days: 30

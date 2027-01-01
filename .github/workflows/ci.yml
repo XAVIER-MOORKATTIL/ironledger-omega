@@ -1,5 +1,7 @@
 name: CI
 on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -34,8 +36,8 @@ jobs:
           sheets = {
               'Sheet1': [
                   ['Description', 'Amount', 'UTR', 'Formula'],
-                  ['Test SUMIFS', 100, '1234567890123456789', {'formula': 'SUMIFS(B2:B3, B2:B3, ">0")', 'cached': '300'}],
-                  ['Test INDEX', 200, '9876543210987654321', {'formula': 'INDEX(B2:B3, 2, 1)', 'cached': '200'}],
+                  ['Test SUMIFS', 100, '1234567890123456789', {'formula': 'SUMIFS(B2:B3, B2:B3, ">0")'}],
+                  ['Test INDEX', 200, '9876543210987654321', {'formula': 'INDEX(B2:B3, 2, 1)'}],
                   ['Untrusted', '=1+1', '1111111111111111111', 'Normal'],
                   ['Evil', '=HYPERLINK("http://evil","click")', '1111111111111111111', 'Normal'],
               ]
@@ -45,7 +47,18 @@ jobs:
           with open('sample.xlsx', 'wb') as f:
               f.write(out.getvalue())
           PY
-          libreoffice --headless --convert-to xlsx --outdir recalc_out sample.xlsx
+          LO_PROFILE="$(mktemp -d)"
+          trap 'rm -rf "$LO_PROFILE"' EXIT
+          mkdir -p "$LO_PROFILE/user"
+          cat > "$LO_PROFILE/user/registrymodifications.xcu" <<'XML'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <oor:items xmlns:oor="http://openoffice.org/2001/registry">
+            <item oor:path="/org.openoffice.Office.Calc/Formula/Load">
+              <prop oor:name="OOXMLRecalcMode" oor:op="fuse"><value>0</value></prop>
+            </item>
+          </oor:items>
+          XML
+          libreoffice -env:UserInstallation="file://$LO_PROFILE" --headless --convert-to xlsx --outdir recalc_out sample.xlsx
           python - <<'PY'
           import os, sys, zipfile
           import xml.etree.ElementTree as ET
