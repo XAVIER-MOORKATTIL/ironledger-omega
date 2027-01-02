@@ -24,7 +24,7 @@ export default function PasskeyRegisterButton() {
   };
 
   return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
+    <span className="row-actions">
       <button
         type="button"
         className="btn btn-topbar"
