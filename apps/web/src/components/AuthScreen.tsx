@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
-import { authLogin, authRegister, errorMessage } from '../api';
+import { startAuthentication } from '@simplewebauthn/browser';
+import { authLogin, authMe, authRegister, errorMessage, passkeyLoginOptions, passkeyLoginVerify } from '../api';
 import type { AuthSession, ReadyzResponse } from '../types';
 
 interface AuthScreenProps {
@@ -16,6 +17,30 @@ export default function AuthScreen({ ready, onRefreshReady, onAuthenticated }: A
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const handlePasskeyLogin = async () => {
+    setError(null);
+    const slug = tenantSlug.trim().toLowerCase();
+    const emailAddr = email.trim().toLowerCase();
+    if (!slug || !emailAddr) {
+      setError('Enter tenant slug and email to sign in with a passkey.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const { options, challengeId } = await passkeyLoginOptions({ tenantSlug: slug, email: emailAddr });
+      const credential = await startAuthentication({
+        optionsJSON: options as Parameters<typeof startAuthentication>[0]['optionsJSON'],
+      });
+      await passkeyLoginVerify({ challengeId, credential });
+      const session = await authMe();
+      onAuthenticated(session);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -132,6 +157,17 @@ export default function AuthScreen({ ready, onRefreshReady, onAuthenticated }: A
           <button type="submit" className="btn btn-primary" disabled={busy}>
             {busy ? 'Authenticating...' : mode === 'login' ? 'Sign In' : 'Create Workspace & Sign In'}
           </button>
+          {mode === 'login' && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              data-testid="passkey-login-btn"
+              disabled={busy}
+              onClick={() => void handlePasskeyLogin()}
+            >
+              Sign in with Passkey
+            </button>
+          )}
         </form>
 
         <div className="auth-status-bar">

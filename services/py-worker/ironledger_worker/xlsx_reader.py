@@ -230,12 +230,25 @@ def _excel_serial_to_iso(raw_val: str, date1904: bool) -> str | None:
 
 
 def _validate_utr(val: str, row: int, col: int) -> str | None:
-    # 16-22 digits, check for E+ or .0
-    if len(val) >= 16 and len(val) <= 22 and val.isdigit():
+    # Detect scientific-notation or 15+-digit float-rounded UTRs without flagging normal currency (e.g. 100.00).
+    s = val.strip()
+    if not s:
         return None
-    if "e+" in val.lower() or ".0" in val:
-        return "utr_precision_loss"
+    if 16 <= len(s) <= 22 and s.isascii() and s.isdigit():
+        return None
+    low = s.lower()
+    if "e+" in low:
+        parts = low.split("e+")
+        if len(parts) == 2 and parts[1].isascii() and parts[1].isdigit() and int(parts[1]) >= 12:
+            mantissa = parts[0].replace(".", "", 1)
+            if mantissa and mantissa.isascii() and mantissa.isdigit():
+                return "utr_precision_loss"
+    if "." in s:
+        left, right = s.split(".", 1)
+        if len(left) >= 15 and left.isascii() and left.isdigit() and right and set(right) == {"0"}:
+            return "utr_precision_loss"
     return None
+
 
 def _is_ambiguous_date(val: str) -> bool:
     # DD/MM/YYYY vs MM/DD/YYYY (or DD-MM-YYYY) ambiguity: both <= 12 and distinct, 4-digit year last.
@@ -252,15 +265,40 @@ def _is_ambiguous_date(val: str) -> bool:
                 return True
     return False
 
+
+def _parse_cell_ref(ref: str) -> tuple[int, int] | None:
+    s = ref.strip().upper()
+    i = 0
+    while i < len(s) and "A" <= s[i] <= "Z":
+        i += 1
+    if i == 0 or i >= len(s):
+        return None
+    row_str = s[i:]
+    if not (row_str.isascii() and row_str.isdigit()):
+        return None
+    col_idx = _col_ref_to_index(s[:i] + "1")
+    row_num = int(row_str)
+    if col_idx < 0 or row_num < 1:
+        return None
+    return row_num, col_idx
+
+
 def _extract_merged_cells(sheet_root: ET.Element) -> list[tuple[int, int, int, int]]:
-    merged = []
-    for m in sheet_root.findall(".//{http://schemas.openxmlformats.org/spreadsheetml/2006/main}mergeCell"):
-        ref = m.attrib.get("ref", "")
-        if ":" in ref:
-            start, end = ref.split(":")
-            # Simplistic parser for A1:B2
-            # Assuming row-based merging
-            pass # Implement if needed, but for now just skeleton
+    merged: list[tuple[int, int, int, int]] = []
+    for elem in sheet_root.iter():
+        if _strip_ns(elem.tag) != "mergeCell":
+            continue
+        ref = elem.attrib.get("ref", "")
+        if ":" not in ref:
+            continue
+        start_s, end_s = ref.split(":", 1)
+        p1 = _parse_cell_ref(start_s)
+        p2 = _parse_cell_ref(end_s)
+        if p1 is None or p2 is None:
+            continue
+        r1, c1 = p1
+        r2, c2 = p2
+        merged.append((min(r1, r2), min(c1, c2), max(r1, r2), max(c1, c2)))
     return merged
 
 def _extract_inline_str(cell: ET.Element) -> str:
@@ -293,6 +331,9 @@ def read_xlsx_table(raw_bytes: bytes) -> tuple[list[str], list[tuple[int, list[s
         sheet_root = _safe_parse_xml(_read_entry(zf, members[sheet_path]), sheet_path)
 
     warnings: list[dict[str, Any]] = []
+    merged_ranges = _extract_merged_cells(sheet_root)
+    if merged_ranges:
+        warnings.append({"code": "merged_cells_detected", "count": len(merged_ranges)})
     parsed_rows: list[tuple[int, dict[int, str]]] = []
     max_col = -1
 
@@ -338,7 +379,10 @@ def read_xlsx_table(raw_bytes: bytes) -> tuple[list[str], list[tuple[int, list[s
 
             val = ""
             if has_formula:
-                warnings.append({"code": "formula_cell_ignored", "row": row_num, "col": col_idx + 1})
+                warn: dict[str, Any] = {"code": "formula_cell_ignored", "row": row_num, "col": col_idx + 1}
+                if v_text is not None and v_text.strip() != "":
+                    warn["staleCacheIgnored"] = True
+                warnings.append(warn)
                 if cell_type == "e":
                     warnings.append({"code": "excel_error_cell", "row": row_num, "col": col_idx + 1})
                 val = ""
@@ -368,8 +412,13 @@ def read_xlsx_table(raw_bytes: bytes) -> tuple[list[str], list[tuple[int, list[s
                     else:
                         val = v_text
 
-            if val.strip() != "":
-                row_map[col_idx] = val.strip()
+            clean_val = val.strip()
+            if clean_val != "":
+                if _is_ambiguous_date(clean_val):
+                    warnings.append({"code": "ambiguous_date_quarantined", "row": row_num, "col": col_idx + 1})
+                if _validate_utr(clean_val, row_num, col_idx + 1) == "utr_precision_loss":
+                    warnings.append({"code": "utr_precision_loss", "row": row_num, "col": col_idx + 1})
+                row_map[col_idx] = clean_val
                 if col_idx > max_col:
                     max_col = col_idx
 
@@ -378,6 +427,24 @@ def read_xlsx_table(raw_bytes: bytes) -> tuple[list[str], list[tuple[int, list[s
 
     if not parsed_rows or max_col < 0:
         raise WorkerInputError("empty_file", "Worksheet contains no populated rows")
+
+    if merged_ranges:
+        first_row_num = parsed_rows[0][0]
+        rows_by_num = {rnum: rmap for rnum, rmap in parsed_rows}
+        for r1, c1, r2, c2 in merged_ranges:
+            if r1 <= first_row_num <= r2:
+                warnings.append({"code": "merged_header_detected", "row": r1, "col": c1 + 1, "endRow": r2, "endCol": c2 + 1})
+            anchor_val = rows_by_num.get(r1, {}).get(c1, "")
+            if not anchor_val:
+                continue
+            for r in range(r1, r2 + 1):
+                if r <= first_row_num or r not in rows_by_num:
+                    continue
+                for c in range(c1, min(c2 + 1, MAX_COLS)):
+                    if c not in rows_by_num[r]:
+                        rows_by_num[r][c] = anchor_val
+                        if c > max_col:
+                            max_col = c
 
     width = max_col + 1
     header_row_num, header_map = parsed_rows[0]

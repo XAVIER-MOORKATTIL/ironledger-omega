@@ -58,7 +58,7 @@ router.post('/register/options', checkOrigin, authMiddleware, async (req: Reques
         [challengeId, authContext.tenantId, authContext.userId, options.challenge, 'register', expiresAt]
       );
     });
-    res.json(options);
+    res.json({ options, challengeId });
   } catch (err) {
     log('error', 'passkey_register_options_failed', { error: err instanceof Error ? err.message : String(err) });
     res.status(500).json({ error: 'internal_error' });

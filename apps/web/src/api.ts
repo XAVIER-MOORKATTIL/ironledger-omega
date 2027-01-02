@@ -279,3 +279,43 @@ export function errorMessage(err: unknown): string {
   if (err instanceof Error) return err.message;
   return 'Unexpected error';
 }
+export function passkeyRegisterOptions(): Promise<{ options: unknown; challengeId: string }> {
+  return sendJson<{ options: unknown; challengeId: string }>('/api/auth/passkey/register/options', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+}
+
+export function passkeyRegisterVerify(payload: {
+  challengeId: string;
+  credential: unknown;
+}): Promise<{ verified: boolean }> {
+  return sendJson<{ verified: boolean }>('/api/auth/passkey/register/verify', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function passkeyLoginOptions(payload: {
+  tenantSlug: string;
+  email: string;
+}): Promise<{ options: unknown; challengeId: string }> {
+  return sendJson<{ options: unknown; challengeId: string }>('/api/auth/passkey/login/options', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function passkeyLoginVerify(payload: {
+  challengeId: string;
+  credential: unknown;
+}): Promise<{ user: { id: string; email: string; role: string } }> {
+  return sendJson<{ user: { id: string; email: string; role: string } }>('/api/auth/passkey/login/verify', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}

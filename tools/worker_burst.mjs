@@ -143,6 +143,9 @@ async function main() {
       const pdfBuf = Buffer.from(pdfRes.contentBase64, 'base64');
       assert.ok(pdfBuf.length > 500, `PDF too small: ${pdfBuf.length}`);
       assert.equal(pdfBuf.subarray(0, 5).toString('ascii'), '%PDF-', 'Missing %PDF- header');
+      const actualPdfSha = crypto.createHash('sha256').update(pdfBuf).digest('hex');
+      assert.equal(pdfRes.pdfSha256, actualPdfSha, `pdfSha256 mismatch on cycle ${cycle}`);
+      assert.equal(pdfRes.byteSize, pdfBuf.length, `byteSize mismatch on cycle ${cycle}`);
       const stampMatch = pdfContainsSha(pdfBuf, sha256);
       assert.ok(stampMatch, `PDF missing expected SHA-256 stamp on cycle ${cycle}`);
       stamps.push(stampMatch);

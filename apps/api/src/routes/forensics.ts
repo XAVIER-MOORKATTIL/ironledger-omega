@@ -192,6 +192,9 @@ router.post(
     try {
       const { sha256, total, timestamp } = req.body;
       const result = await runWorker<Record<string, unknown>>('export-pdf', { sha256, total, timestamp }, 15_000);
+      if (typeof result.pdfSha256 === 'string') {
+        res.setHeader('X-PDF-SHA256', result.pdfSha256);
+      }
       res.json(result);
     } catch (err) {
       if (err instanceof WorkerExecutionError) {

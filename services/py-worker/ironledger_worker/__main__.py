@@ -170,6 +170,7 @@ def main() -> int:
             ctx = payload.get("context", {})
             result = {"ok": True, "result": evaluate_rule(rule, ctx)}
         elif args.mode == "export-pdf":
+            import hashlib
             from .pdf_report import generate_pdf
             sha256 = str(payload.get("sha256") or "")
             total_raw = payload.get("total") or "0"
@@ -177,7 +178,13 @@ def main() -> int:
             timestamp = str(payload.get("timestamp") or datetime.datetime.now(datetime.timezone.utc).isoformat())
             unicode_note = str(payload.get("unicode_note") or "")
             pdf_bytes = generate_pdf(sha256, total, timestamp, unicode_note=unicode_note)
-            result = {"ok": True, "contentBase64": base64.b64encode(pdf_bytes).decode("utf-8")}
+            pdf_sha256 = hashlib.sha256(pdf_bytes).hexdigest()
+            result = {
+                "ok": True,
+                "contentBase64": base64.b64encode(pdf_bytes).decode("utf-8"),
+                "pdfSha256": pdf_sha256,
+                "byteSize": len(pdf_bytes),
+            }
         else:
             raise WorkerInputError("unsupported_mode", args.mode)
 

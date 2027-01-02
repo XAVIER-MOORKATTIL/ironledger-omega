@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { authLogout, authSession, getHealth, getReady, listAccounts, listPeriods } from './api';
 import AuthScreen from './components/AuthScreen';
+import PasskeyRegisterButton from './components/PasskeyRegisterButton';
 import AuditTab from './components/AuditTab';
 import ForensicsTab from './components/ForensicsTab';
 import IntakeTab from './components/IntakeTab';
@@ -137,7 +138,8 @@ export default function App() {
           </span>
           <span className="pill pill-role">{session.role}</span>
           <span className="user-email">{session.email}</span>
-          <button type="button" className="btn btn-topbar" onClick={() => void handleLogout()}>
+          <PasskeyRegisterButton />
+            <button type="button" className="btn btn-topbar" onClick={() => void handleLogout()}>
             Sign Out
           </button>
         </div>

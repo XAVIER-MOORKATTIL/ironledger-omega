@@ -18,7 +18,7 @@ class ForensicCertificate(FPDF):
         self.set_subject(f"sha256:{sha256}")
         self.set_keywords(sha256)
         
-        # Fallback fonts (vector TTF/TTC only; NotoColorEmoji bitmap tables gated until verified in CI)
+        # Fallback fonts (vector TTF/TTC + NotoColorEmoji verified in fpdf2 CI probe)
         fonts: list[str] = []
         if sys.platform == "win32":
             fonts = [r"C:\Windows\Fonts\seguiemj.ttf", r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\msgothic.ttc"]
@@ -29,6 +29,7 @@ class ForensicCertificate(FPDF):
             fonts.extend(sorted(glob.glob("/usr/share/fonts/**/NotoSansSymbols-Regular.ttf", recursive=True))[:1])
             cjk_reg = sorted(glob.glob("/usr/share/fonts/opentype/noto/NotoSansCJK-*Regular*.ttc"))
             fonts.extend((cjk_reg or sorted(glob.glob("/usr/share/fonts/opentype/noto/NotoSansCJK-*.ttc")))[:1])
+            fonts.extend(sorted(glob.glob("/usr/share/fonts/**/NotoColorEmoji.ttf", recursive=True))[:1])
 
         registered: list[str] = []
         for i, f in enumerate(fonts):

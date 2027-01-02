@@ -228,9 +228,34 @@ jobs:
           rm -f .env
           echo "DATABASE_URL=$APP_URL" >> "$GITHUB_ENV"
           DATABASE_URL="$DATABASE_ADMIN_URL" node db/postgres/migrate.mjs
+      - name: Build API (dist) for Resilience & Fault Tests
+        run: |
+          cd apps/api
+          npm run build
       - name: Verify Phase 1 (ironledger_app)
         run: node db/postgres/verify_phase1.mjs
       - name: Check EXPLAIN Budgets
         run: node tools/check_explain.mjs
       - name: Run Trap 2 Gauntlet
         run: node db/postgres/tests/gauntlet.mjs
+      - name: Run Webhook Resilience (429/500 Backoff, Circuit Breaker & DLQ)
+        run: node db/postgres/tests/webhook_resilience.mjs
+      - name: Start MongoDB 8.0 (enableTestCommands=1)
+        run: |
+          set -euo pipefail
+          docker run -d --name mongo-judge -p 127.0.0.1:27017:27017 mongo:8.0 mongod --setParameter enableTestCommands=1
+          for i in $(seq 1 30); do
+            if docker exec mongo-judge mongosh --quiet --eval "quit(db.adminCommand({ping:1}).ok ? 0 : 1)" >/dev/null 2>&1; then
+              echo "MONGODB_URI=mongodb://127.0.0.1:27017/ironledger_ci" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "MongoDB failed to start" >&2
+          docker logs mongo-judge >&2 || true
+          exit 1
+      - name: Run Trap 2 Mongo Mid-Write Fault Injection
+        run: node db/postgres/tests/mongo_outbox_fault.mjs
+      - name: Stop MongoDB Judge Container
+        if: always()
+        run: docker rm -f mongo-judge >/dev/null 2>&1 || true
