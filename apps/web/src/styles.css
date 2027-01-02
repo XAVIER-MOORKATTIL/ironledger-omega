@@ -755,8 +755,6 @@ input:focus, select:focus, textarea:focus {
 .swatch-expected { background: #94a3b8; }
 .swatch-observed { background: #0f766e; }
 
-@media (max-width: 960px) {
-
 /* Virtualized Grid */
 .virtual-viewport {
   height: 432px;
@@ -800,7 +798,7 @@ input:focus, select:focus, textarea:focus {
 .v-col-amount { width: 140px; min-width: 140px; }
 .v-col-time { width: 180px; min-width: 180px; }
 
-
+@media (max-width: 960px) {
   .card-grid-4,
   .two-col-grid,
   .form-row-3,

@@ -69,10 +69,19 @@ app.get('/healthz', (req, res) => {
   res.json({ ok: true, uptime_s: process.uptime(), mem_rss_mb: process.memoryUsage().rss / 1024 / 1024 });
 });
 
+let shuttingDown = false;
 let readyzInFlight: Promise<DepStatus> | null = null;
 let readyzCache: { time: number; ok: DepStatus } | null = null;
 
 app.get('/readyz', async (req, res) => {
+  if (shuttingDown) {
+    res.status(503).json({
+      postgres: { ok: false, reason: 'shutting_down' },
+      mongo: { ok: false, reason: 'shutting_down' },
+      worker: { ok: false, reason: 'shutting_down' },
+    });
+    return;
+  }
   const checks: { postgres: DepStatus; mongo: DepStatus; worker: DepStatus } = { postgres: { ok: false }, mongo: { ok: false }, worker: { ok: false } };
 
   if (process.env.DATABASE_URL) {
@@ -128,7 +137,6 @@ const server = app.listen(port, '0.0.0.0', () => {
   startOutboxScheduler(); if (isMongoConfigured()) { void getLedgerEventsCollection().catch((err) => { const e = err && typeof err === 'object' ? (err as { name?: unknown; code?: unknown; codeName?: unknown; message?: unknown }) : null; log('error', 'mongo_init_deferred', { name: typeof e?.name === 'string' ? e.name : 'unknown', code: e?.code !== undefined ? String(e.code) : undefined, codeName: typeof e?.codeName === 'string' ? e.codeName : undefined, msg: typeof e?.message === 'string' ? e.message.replace(/\S+:\/\/\S+/gi, '[REDACTED]').slice(0, 200) : undefined }); }); }
 });
 
-let shuttingDown = false;
 const shutdown = async () => {
   if (shuttingDown) return;
   shuttingDown = true;

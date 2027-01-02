@@ -209,6 +209,9 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
       - name: Install API Dependencies
         run: |
           cd apps/api
@@ -256,6 +259,14 @@ jobs:
           exit 1
       - name: Run Trap 2 Mongo Mid-Write Fault Injection
         run: node db/postgres/tests/mongo_outbox_fault.mjs
+      - name: Run Trap 8 Local SIGTERM Restart Storm
+        env:
+          PYTHON_BIN: python3
+        run: node db/postgres/tests/restart_storm_local.mjs
+      - name: Run Trap 7 Live 4-Way BI Parity (SQL + API + Decimal + TMDL DAX)
+        env:
+          PYTHON_BIN: python3
+        run: node db/postgres/tests/trap7_live_4way.mjs
       - name: Stop MongoDB Judge Container
         if: always()
         run: docker rm -f mongo-judge >/dev/null 2>&1 || true
